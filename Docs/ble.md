@@ -296,6 +296,10 @@ Timestamp semantics:
                     *   Payload: (none). (Total length: 1 byte)
                     *   Works in **any connected mode**. Useful for verifying that the current ODR/divider/rate combination fits within the safe 1500 B/s BLE limit.
                     *   See [CURRENT_CONFIG_QUICK_REFERENCE.md](CURRENT_CONFIG_QUICK_REFERENCE.md) for full response layouts, ODR index tables, source values, warning flag definitions, and Python decode snippets.
+                *   `0x34` (`SD_CMD_GET_MAG_CAL`): Query the current magnetometer hard-iron calibration and quality level.
+                    *   Payload: (none). (Total length: 1 byte)
+                    *   Works in **any connected mode**.
+                    *   Intended use: headset fetches once at connect time, then re-fetches periodically (~5 s) to pick up quality improvements. Apply as `calibrated_enu = raw_mag - hard_iron`, then rotate by the device quaternion for global-frame mag.
         *   **Indication Responses (FlySight to Central, if indications enabled):**
             *   Format: `[0xF0 (CP_RESPONSE_ID)] [Request Opcode] [Status] [Optional Data]`
             *   For `SD_CMD_SET_GNSS_BLE_MASK (0x01)`:
@@ -337,6 +341,11 @@ Timestamp semantics:
                 *   Success: `[0xF0] [0x33] [0x01] [est_bps (u32 LE)] [sensor_bps (u32 LE)] [al_bps (u32 LE)] [budget_ok] [warning_flags (u32 LE)]` (20 bytes total)
                 *   Invalid Param: `[0xF0] [0x33] [0x03]` (non-empty payload)
                 *   See [CURRENT_CONFIG_QUICK_REFERENCE.md](CURRENT_CONFIG_QUICK_REFERENCE.md) for ODR index tables, source value meanings, warning flag bitmask, and Python decode examples.
+            *   For `SD_CMD_GET_MAG_CAL (0x34)`:
+                *   Success: `[0xF0] [0x34] [0x01] [hx (i16 LE)] [hy (i16 LE)] [hz (i16 LE)] [quality]` (10 bytes total)
+                *   Hard iron in milligauss, ENU body frame. Quality: `0`=UNKNOWN, `1`=POOR, `2`=OK, `3`=GOOD.
+                *   Hard iron values are zero when quality is UNKNOWN (no calibration yet).
+                *   Invalid Param: `[0xF0] [0x34] [0x03]` (non-empty payload)
             *   For unknown command:
                 *   `[0xF0] [Received Opcode] [0x02 (CP_STATUS_CMD_NOT_SUPPORTED)]`
 

@@ -309,6 +309,26 @@ void SensorData_Handle_SD_ControlPointWrite(
                 }
                 break;
 
+            case SD_CMD_GET_MAG_CAL:
+                if (params_len != 0) {
+                    status = CP_STATUS_INVALID_PARAMETER;
+                } else {
+                    float hi_gauss[3] = {0.0f, 0.0f, 0.0f};
+                    MagCal_GetHardIron(hi_gauss);   /* leaves zeros if UNKNOWN */
+                    MagCal_Quality_t q = MagCal_GetQuality();
+                    int16_t hx = (int16_t)(hi_gauss[0] * 1000.0f);
+                    int16_t hy = (int16_t)(hi_gauss[1] * 1000.0f);
+                    int16_t hz = (int16_t)(hi_gauss[2] * 1000.0f);
+                    uint8_t *r = response_data_buf;
+                    *r++ = (uint8_t)hx;        *r++ = (uint8_t)(hx >> 8);
+                    *r++ = (uint8_t)hy;        *r++ = (uint8_t)(hy >> 8);
+                    *r++ = (uint8_t)hz;        *r++ = (uint8_t)(hz >> 8);
+                    *r++ = (uint8_t)q;
+                    response_data_len = 7;
+                    status = CP_STATUS_SUCCESS;
+                }
+                break;
+
             default:
                 status = CP_STATUS_CMD_NOT_SUPPORTED;
                 break;
