@@ -187,8 +187,12 @@ static void FS_Mag_Read_Callback_1(HAL_StatusTypeDef result)
 {
 	if (result == HAL_OK)
 	{
-		magData.x = (((int16_t) ((dataBuf[1] << 8) | dataBuf[0])) * (int32_t) 3) / 2;
-		magData.y = (((int16_t) ((dataBuf[3] << 8) | dataBuf[2])) * (int32_t) 3) / 2;
+		/* LIS2MDL is on the BACK of the PCB, physically flipped 180° around Y.
+		 * Raw register axes in board frame: reg_X = West, reg_Y = North, reg_Z = Down.
+		 * Negate X (West → East) and Z (Down → Up) to produce the device body frame
+		 * (ENU: East, North, Up), matching the accelerometer and gyroscope output. */
+		magData.x = -(((int16_t) ((dataBuf[1] << 8) | dataBuf[0])) * (int32_t) 3) / 2;
+		magData.y =  (((int16_t) ((dataBuf[3] << 8) | dataBuf[2])) * (int32_t) 3) / 2;
 		magData.z = -(((int16_t) ((dataBuf[5] << 8) | dataBuf[4])) * (int32_t) 3) / 2;
 		magDataGood = true;
 	}

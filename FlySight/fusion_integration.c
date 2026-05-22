@@ -37,15 +37,13 @@
  * Body frame convention (identity quaternion = device flat, LED pointing North):
  *   X = East, Y = North, Z = Up  (ENU)
  *
- * LIS2MDL is on the BACK of the PCB, physically flipped around the Y axis
- * relative to the front-mounted IMU.  Raw register axes in board frame:
- *   reg_X = West   (back-mount flip reverses X in hardware; no code negation)
- *   reg_Y = North  (Y is the flip axis; unchanged)
- *   reg_Z = Down   (back-mount flip reverses Z)
- * mag.c negates Z  → driver output is (West, North, Up).
- * FS_Fusion_UpdateMag negates Z again → passes (West, North, Down) to
- * MotionFX with mag_orientation="wnd".  The two Z negations cancel: the net
- * effect is that MotionFX receives Z in the original raw-Down direction.
+ * LIS2MDL is on the BACK of the PCB, physically flipped 180° around Y.
+ * Raw register axes in board frame: reg_X = West, reg_Y = North, reg_Z = Down.
+ * mag.c negates both X (West → East) and Z (Down → Up), converting the
+ * sensor output to the device body frame: ENU (East, North, Up).
+ * This matches acc_orientation and gyro_orientation, so mag_orientation is
+ * also "enu".  No axis remapping is required in this file.
+ * MagCal calibration is collected and stored in the same ENU body frame.
  *
  * Data flow:
  *   MAG (~100 Hz) --> FS_Fusion_UpdateMag() --> stores calibrated body-frame
@@ -195,7 +193,7 @@ static void MFX_ConfigureKnobs(void)
 
     memcpy(knobs.acc_orientation,  "enu", 4);
     memcpy(knobs.gyro_orientation, "enu", 4);
-    memcpy(knobs.mag_orientation,  "wnd", 4); /* LIS2MDL driver output: W, N, D */
+    memcpy(knobs.mag_orientation,  "enu", 4); /* mag.c remaps LIS2MDL → ENU, same as accel/gyro */
     knobs.output_type              = MFX_ENGINE_OUTPUT_ENU;
     knobs.LMode                    = 1;           /* static gyro bias learning */
     knobs.modx                     = 1;           /* no decimation             */
@@ -293,18 +291,12 @@ void FS_Fusion_UpdateMag(int16_t x, int16_t y, int16_t z)
     sy -= s_hi_ut50[1];
     sz -= s_hi_ut50[2];
 
-    /* The back-mount flip (around Y) already reversed X in hardware, so
-     * raw reg_X = West — no software negation of X is needed.
-     * mag.c negates Z (raw Down → Up), so the driver output arriving here
-     * as (x, y, z) is in the (West, North, Up) frame.  Hard-iron subtraction
-     * above is in that same frame.
-     * mag_orientation="wnd" tells MotionFX to expect (West, North, Down), so
-     * we negate sz (Up → Down).  This cancels mag.c's negation; the two
-     * Z flips together are a no-op and MotionFX receives Z in the original
-     * raw-Down direction, matching its declared orientation. */
+    /* mag.c already converts the LIS2MDL output to ENU (East, North, Up).
+     * Hard-iron calibration (s_hi_ut50) is in the same ENU frame.
+     * mag_orientation="enu" matches acc/gyro — pass through unchanged. */
     s_mag_ut50[0] = sx;
     s_mag_ut50[1] = sy;
-    s_mag_ut50[2] = -sz;
+    s_mag_ut50[2] = sz;
 
     s_mag_fresh = true;
 }
