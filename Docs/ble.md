@@ -286,6 +286,16 @@ Timestamp semantics:
                     *   Use this when the device has moved to a new magnetic environment (e.g., different country, near new interference sources) and the stored calibration is no longer valid.
                     *   After sending this command, tumble the device through as many orientations as possible to allow the sphere fitter to converge. Quality progresses UNKNOWN → POOR → OK → GOOD; the best calibration is automatically saved to `MAGCAL.BIN` when GOOD is reached.
                     *   **Only valid in Active Mode** (SD card must be mounted). Returns `CP_STATUS_SUCCESS` immediately; calibration runs in the background.
+                *   `0x31` (`SD_CMD_GET_SENSOR_ODRS`): Query the effective ODR index and configuration source for all five sensors (baro, humidity, accel, gyro, mag).
+                    *   Payload: (none). (Total length: 1 byte)
+                    *   Works in **any connected mode** (Idle, Active, or Start).
+                *   `0x32` (`SD_CMD_GET_RATES`): Query the effective GNSS measurement rate, ActiveLook update rate, and AL enabled state.
+                    *   Payload: (none). (Total length: 1 byte)
+                    *   Works in **any connected mode**.
+                *   `0x33` (`SD_CMD_GET_BLE_BUDGET`): Query the computed BLE bandwidth budget — estimated bytes/sec broken down by subsystem (GPS, sensors, ActiveLook), a budget-OK flag, and a bitmask of warning conditions.
+                    *   Payload: (none). (Total length: 1 byte)
+                    *   Works in **any connected mode**. Useful for verifying that the current ODR/divider/rate combination fits within the safe 1500 B/s BLE limit.
+                    *   See [CURRENT_CONFIG_QUICK_REFERENCE.md](CURRENT_CONFIG_QUICK_REFERENCE.md) for full response layouts, ODR index tables, source values, warning flag definitions, and Python decode snippets.
         *   **Indication Responses (FlySight to Central, if indications enabled):**
             *   Format: `[0xF0 (CP_RESPONSE_ID)] [Request Opcode] [Status] [Optional Data]`
             *   For `SD_CMD_SET_GNSS_BLE_MASK (0x01)`:
@@ -317,6 +327,16 @@ Timestamp semantics:
             *   For `SD_CMD_RESET_MAG_CAL (0x22)`:
                 *   Success: `[0xF0] [0x22] [0x01 (CP_STATUS_SUCCESS)]`
                 *   Invalid Param: `[0xF0] [0x22] [0x03 (CP_STATUS_INVALID_PARAMETER)]` (non-empty payload)
+            *   For `SD_CMD_GET_SENSOR_ODRS (0x31)`:
+                *   Success: `[0xF0] [0x31] [0x01] [baro_idx] [baro_src] [hum_idx] [hum_src] [accel_idx] [accel_src] [gyro_idx] [gyro_src] [mag_idx] [mag_src]` (13 bytes total)
+                *   Invalid Param: `[0xF0] [0x31] [0x03]` (non-empty payload)
+            *   For `SD_CMD_GET_RATES (0x32)`:
+                *   Success: `[0xF0] [0x32] [0x01] [gnss_req (u16 LE)] [gnss_eff (u16 LE)] [gnss_src] [al_req (u16 LE)] [al_eff (u16 LE)] [al_src] [al_enabled]` (14 bytes total)
+                *   Invalid Param: `[0xF0] [0x32] [0x03]` (non-empty payload)
+            *   For `SD_CMD_GET_BLE_BUDGET (0x33)`:
+                *   Success: `[0xF0] [0x33] [0x01] [est_bps (u32 LE)] [sensor_bps (u32 LE)] [al_bps (u32 LE)] [budget_ok] [warning_flags (u32 LE)]` (20 bytes total)
+                *   Invalid Param: `[0xF0] [0x33] [0x03]` (non-empty payload)
+                *   See [CURRENT_CONFIG_QUICK_REFERENCE.md](CURRENT_CONFIG_QUICK_REFERENCE.md) for ODR index tables, source value meanings, warning flag bitmask, and Python decode examples.
             *   For unknown command:
                 *   `[0xF0] [Received Opcode] [0x02 (CP_STATUS_CMD_NOT_SUPPORTED)]`
 

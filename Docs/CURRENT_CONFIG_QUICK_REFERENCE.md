@@ -6,7 +6,9 @@ How to query FlySight 2 runtime configuration over BLE.
 
 ## 1. Prerequisites
 
-The device must be in **Active Mode or Start Mode** (green or orange LED). The `SD_Control_Point` characteristic requires an **encrypted, bonded** connection, and the client must have **indications enabled** on that characteristic before sending any command.
+The `SD_Control_Point` characteristic requires an **encrypted, bonded** connection, and the client must have **indications enabled** on that characteristic before sending any command.
+
+The three query commands (`0x31`, `0x32`, `0x33`) read from the runtime-config struct and work in **any connected mode** (Idle, Active, or Start — LED off, green, or orange). Active Mode is **not** required. Commands that interact with the SD card or GNSS subsystem (e.g. `0x13 SET_GNSS_RATE`) still require Active Mode.
 
 **Characteristic:** `SD_Control_Point`  
 **UUID:** `00000006-8e22-4541-9d4c-21edae82ed19`  

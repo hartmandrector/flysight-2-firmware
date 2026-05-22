@@ -37,9 +37,15 @@
  * Body frame convention (identity quaternion = device flat, LED pointing North):
  *   X = East, Y = North, Z = Up  (ENU)
  *
- * LIS2MDL is on the BACK of the PCB.  Sensor axes are remapped to body frame
- * before being passed to MotionFX:
- *   body_X = -sensor_X,  body_Y = +sensor_Y,  body_Z = -sensor_Z
+ * LIS2MDL is on the BACK of the PCB, physically flipped around the Y axis
+ * relative to the front-mounted IMU.  Raw register axes in board frame:
+ *   reg_X = West   (back-mount flip reverses X in hardware; no code negation)
+ *   reg_Y = North  (Y is the flip axis; unchanged)
+ *   reg_Z = Down   (back-mount flip reverses Z)
+ * mag.c negates Z  → driver output is (West, North, Up).
+ * FS_Fusion_UpdateMag negates Z again → passes (West, North, Down) to
+ * MotionFX with mag_orientation="wnd".  The two Z negations cancel: the net
+ * effect is that MotionFX receives Z in the original raw-Down direction.
  *
  * Data flow:
  *   MAG (~100 Hz) --> FS_Fusion_UpdateMag() --> stores calibrated body-frame
@@ -287,11 +293,15 @@ void FS_Fusion_UpdateMag(int16_t x, int16_t y, int16_t z)
     sy -= s_hi_ut50[1];
     sz -= s_hi_ut50[2];
 
-    /* The LIS2MDL is mounted on the back of the PCB; raw Z points Down.
-     * mag.c negates Z so driver output is (West, North, Up).
-     * Hard-iron subtraction above happens in that same (W, N, Up) frame.
-     * mag_orientation="wnd" tells MotionFX the input Z is Down, so we
-     * negate sz here to convert Up → Down before passing to the library. */
+    /* The back-mount flip (around Y) already reversed X in hardware, so
+     * raw reg_X = West — no software negation of X is needed.
+     * mag.c negates Z (raw Down → Up), so the driver output arriving here
+     * as (x, y, z) is in the (West, North, Up) frame.  Hard-iron subtraction
+     * above is in that same frame.
+     * mag_orientation="wnd" tells MotionFX to expect (West, North, Down), so
+     * we negate sz (Up → Down).  This cancels mag.c's negation; the two
+     * Z flips together are a no-op and MotionFX receives Z in the original
+     * raw-Down direction, matching its declared orientation. */
     s_mag_ut50[0] = sx;
     s_mag_ut50[1] = sy;
     s_mag_ut50[2] = -sz;
