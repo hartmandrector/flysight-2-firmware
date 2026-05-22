@@ -32,6 +32,7 @@
 #include "gyro_ble.h"
 #include "mag_ble.h"
 #include "fusion_integration.h" // For Fusion calibration setters
+#include "mag_cal.h"             // For MagCal_Reset
 #include "config.h"           // For FS_Config_Get
 #include "current_config.h"   // For CC_SetGnssRateMs, CC_SetBleDivider, CC_Get
 #include "gnss.h"             // For FS_GNSS_SetDynamicModel, FS_GNSS_SetRateMs
@@ -221,6 +222,15 @@ void SensorData_Handle_SD_ControlPointWrite(
                     }
                     
                     FS_Fusion_SetMagSoftIron(soft_iron);
+                    status = CP_STATUS_SUCCESS;
+                }
+                break;
+
+            case SD_CMD_RESET_MAG_CAL:
+                if (params_len != 0) {
+                    status = CP_STATUS_INVALID_PARAMETER;
+                } else {
+                    MagCal_Reset();
                     status = CP_STATUS_SUCCESS;
                 }
                 break;

@@ -109,9 +109,16 @@ static volatile int      s_pend_ts;
 /* Set once on first task execution to log the runtime state address and gate byte */
 static bool s_first_task_run = false;
 
+/* Cached state_base pointer (populated on first task run) */
+static uint32_t s_state_base = 0;
+
+/* Subsample gate: timestamp of last call forwarded to MagCal library (ms) */
+static uint32_t s_last_cal_tick = 0;
+
 /* ---- Internal helpers ---- */
 
 static void MagCal_Save(void);  /* forward declaration */
+static void MagCal_StartAlgorithm(void);  /* forward declaration */
 static MagCal_Quality_t MFXQualityMap(MFX_MagCal_quality_t q);  /* forward declaration */
 static void ApplyToFusion(void);  /* forward declaration */
 
@@ -127,6 +134,7 @@ static void MagCal_SaveTask(void)
         const uint32_t sb = *(const uint32_t *)(fn + 0x10C);
         const uint8_t  gb = *((volatile uint8_t *)(sb + 964));
         const uint8_t  sf = *((volatile uint8_t *)(sb + 0x48));
+        s_state_base = sb;
         FS_Log_WriteEvent("MagCal init q=%s hi=[%ld,%ld,%ld]e-3g (state=0x%lx gate=%d sf=%d)",
             quality_names[s_quality],
             (long)(s_hi_gauss[0] * 1000.0f),
@@ -174,15 +182,25 @@ static void MagCal_SaveTask(void)
             s_log_pending = true;
         }
 
-        if (new_quality > s_quality)
+        /* Apply to fusion whenever quality is at least OK and at least as
+         * good as what we currently have — keeps the running sphere-fit
+         * estimate current in the fusion engine.
+         * Save to disk only when quality strictly improves — prevents
+         * constant SD writes while sitting at GOOD quality.  Use the
+         * 0x22 BLE Reset command to force a fresh save after recalibration. */
+        if (new_quality >= MAG_CAL_QUALITY_OK && new_quality >= s_quality)
         {
+            bool quality_improved = (new_quality > s_quality);
             s_quality = new_quality;
             /* Guard against NaN/Inf — treat as 0 rather than corrupting MAGCAL.BIN */
             s_hi_gauss[0] = isfinite(data_out.hi_bias[0]) ? data_out.hi_bias[0] * UT50_TO_GAUSS : 0.0f;
             s_hi_gauss[1] = isfinite(data_out.hi_bias[1]) ? data_out.hi_bias[1] * UT50_TO_GAUSS : 0.0f;
             s_hi_gauss[2] = isfinite(data_out.hi_bias[2]) ? data_out.hi_bias[2] * UT50_TO_GAUSS : 0.0f;
             ApplyToFusion();
-            s_save_pending = true;
+            if (quality_improved)
+            {
+                s_save_pending = true;
+            }
         }
     }
 
@@ -193,13 +211,20 @@ static void MagCal_SaveTask(void)
         long hy = isfinite(s_last_hi_bias[1]) ? (long)(s_last_hi_bias[1] * 1000.0f) : 99999L;
         long hz = isfinite(s_last_hi_bias[2]) ? (long)(s_last_hi_bias[2] * 1000.0f) : 99999L;
         s_log_pending = false;
-        FS_Log_WriteEvent("MagCal n=%lu rq=%d hi=[%ld,%ld,%ld] in=[%ld,%ld,%ld]",
+        /* Read sphere-buffer point count (state+8, halfword) and raw
+         * internal quality byte (state+0x6c) to diagnose rq=0. */
+        uint16_t s8  = (s_state_base != 0) ? *((volatile uint16_t *)(s_state_base + 8))   : 0xFFFF;
+        uint16_t s10 = (s_state_base != 0) ? *((volatile uint16_t *)(s_state_base + 10))  : 0xFFFF;
+        uint8_t  sq  = (s_state_base != 0) ? *((volatile uint8_t  *)(s_state_base + 0x6c)) : 0xFF;
+        uint8_t  sf2 = (s_state_base != 0) ? *((volatile uint8_t  *)(s_state_base + 0x48)) : 0xFF;
+        FS_Log_WriteEvent("MagCal n=%lu rq=%d hi=[%ld,%ld,%ld] in=[%ld,%ld,%ld] s8=%u s10=%u sq=%u sf=%u",
             (unsigned long)s_update_count,
             (int)s_last_raw_quality,
             hx, hy, hz,
             (long)(s_last_data_in[0] * 1000.0f),
             (long)(s_last_data_in[1] * 1000.0f),
-            (long)(s_last_data_in[2] * 1000.0f));
+            (long)(s_last_data_in[2] * 1000.0f),
+            (unsigned)s8, (unsigned)s10, (unsigned)sq, (unsigned)sf2);
     }
     if (s_save_pending)
     {
@@ -297,6 +322,34 @@ static void MagCal_Save(void)
     f_close(&f);
 }
 
+/*
+ * Gate byte + MotionFX_MagCal_init + sphere-fitter flag — extracted so both
+ * MagCal_Init (on mode entry) and MagCal_Reset (on BLE command) can call it
+ * without duplicating the workaround comment block.
+ */
+static void MagCal_StartAlgorithm(void)
+{
+    /* Strip Thumb bit to get raw instruction address */
+    const uint32_t fn = (uint32_t)(MotionFX_MagCal_init) & ~1U;
+    /* Pool entry at fn+0x10C holds the library global state pointer */
+    const uint32_t state_base = *(const uint32_t *)(fn + 0x10C);
+    /* Gate byte: enables all three MagCal functions */
+    *((volatile uint8_t *)(state_base + 964)) = 1;   /* state + 0x3C4 */
+
+    /* (Re)start the MagCal algorithm */
+    MotionFX_MagCal_init(MAGCAL_SAMPLE_PERIOD_MS, 1);
+
+    /*
+     * Sphere-fitter enable flag: MagCal_init(100,1) clears state[0x48]
+     * to 0 (r6=0 at lib offset 0xb0), but MagCal_run checks state[0x48]
+     * != 0 at offset 0x3fa before invoking the sphere fitter.  Without
+     * this, MagCal_run stores samples but never computes a calibration.
+     * MotionFX_initialize() normally sets this flag via internal sub-init
+     * routines that we bypass.  Set it explicitly here, after the reset.
+     */
+    *((volatile uint8_t *)(state_base + 0x48)) = 1;
+}
+
 /* ---- Public API ---- */
 
 void MagCal_Init(void)
@@ -312,39 +365,7 @@ void MagCal_Init(void)
     /* Register deferred-save task (safe to call multiple times) */
     UTIL_SEQ_RegTask(1<<CFG_TASK_FS_MAGCAL_SAVE_ID, UTIL_SEQ_RFU, MagCal_SaveTask);
 
-    /*
-     * All three MagCal functions guard on a gate byte at library_state+964.
-     * MotionFX_initialize() is the only function that sets it, but on
-     * STM32WB5MMGHX that function hangs: the device CPUID bits[11:0]=0x241
-     * matches none of the expected values (0x450,0x483,0x485,0x500), so the
-     * code falls into a hardware-semaphore spinloop that never resolves.
-     *
-     * Workaround: read the library global state address from the constant
-     * pool of MotionFX_MagCal_init (verified offset 0x10C by objdump of the
-     * .a file), then write the single gate byte directly.  This is safe:
-     * reads a 4-byte-aligned word from linked Flash, writes one byte to BSS.
-     */
-    {
-        /* Strip Thumb bit to get raw instruction address */
-        const uint32_t fn = (uint32_t)(MotionFX_MagCal_init) & ~1U;
-        /* Pool entry at fn+0x10C holds the library global state pointer */
-        const uint32_t state_base = *(const uint32_t *)(fn + 0x10C);
-        /* Gate byte: enables all three MagCal functions */
-        *((volatile uint8_t *)(state_base + 964)) = 1;   /* state + 0x3C4 */
-
-        /* (Re)start the MagCal algorithm */
-        MotionFX_MagCal_init(MAGCAL_SAMPLE_PERIOD_MS, 1);
-
-        /*
-         * Sphere-fitter enable flag: MagCal_init(100,1) clears state[0x48]
-         * to 0 (r6=0 at lib offset 0xb0), but MagCal_run checks state[0x48]
-         * != 0 at offset 0x3fa before invoking the sphere fitter.  Without
-         * this, MagCal_run stores samples but never computes a calibration.
-         * MotionFX_initialize() normally sets this flag via internal sub-init
-         * routines that we bypass.  Set it explicitly here, after the reset.
-         */
-        *((volatile uint8_t *)(state_base + 0x48)) = 1;
-    }
+    MagCal_StartAlgorithm();
 
     /*
      * If a valid calibration already exists (from RAM or just loaded from
@@ -364,15 +385,55 @@ void MagCal_Init(void)
      */
 }
 
+void MagCal_Reset(void)
+{
+    /* Clear all in-RAM calibration state */
+    s_quality          = MAG_CAL_QUALITY_UNKNOWN;
+    s_hi_gauss[0]      = 0.0f;
+    s_hi_gauss[1]      = 0.0f;
+    s_hi_gauss[2]      = 0.0f;
+    s_last_quality     = MAG_CAL_QUALITY_UNKNOWN;
+    s_last_raw_quality = MFX_MAGCALUNKNOWN;
+    s_last_hi_bias[0]  = 0.0f;
+    s_last_hi_bias[1]  = 0.0f;
+    s_last_hi_bias[2]  = 0.0f;
+    s_update_count     = 0;
+    s_save_pending     = false;
+    s_run_pending      = false;
+    s_log_pending      = false;
+
+    /* Remove persisted calibration from SD card */
+    f_unlink(MAGCAL_BIN_PATH);
+
+    /* Zero the fusion hard iron immediately (s_hi_gauss is already 0) */
+    ApplyToFusion();
+
+    /* Restart the calibration algorithm from scratch */
+    MagCal_StartAlgorithm();
+
+    FS_Log_WriteEvent("MagCal reset: calibration cleared, restarting from scratch");
+}
+
 void MagCal_Update(int16_t x, int16_t y, int16_t z)
 {
+    /* Subsample to MAGCAL_SAMPLE_PERIOD_MS (10 Hz) regardless of mag ODR.
+     * Without this gate, a high-ODR setting (e.g. 100 Hz) causes the
+     * sphere buffer to fill in ~2 s — far too fast for adequate tumbling
+     * coverage — so every sphere fit returns UNKNOWN. */
+    uint32_t now = HAL_GetTick();
+    if ((now - s_last_cal_tick) < MAGCAL_SAMPLE_PERIOD_MS)
+    {
+        return;
+    }
+    s_last_cal_tick = now;
+
     /* Buffer latest sample for processing in task context.
      * MotionFX_MagCal_run must NOT be called from ISR — it uses
      * significant stack and FPU state, which corrupts the main fusion engine. */
     s_pend_x  = x;
     s_pend_y  = y;
     s_pend_z  = z;
-    s_pend_ts = (int)HAL_GetTick();
+    s_pend_ts = (int)now;
     s_run_pending = true;
     UTIL_SEQ_SetTask(1<<CFG_TASK_FS_MAGCAL_SAVE_ID, CFG_SCH_PRIO_1);
 }

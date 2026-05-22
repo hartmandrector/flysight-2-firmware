@@ -51,6 +51,7 @@
 #include "fusion_integration.h"
 #include "motion_fx.h"
 #include "config.h"
+#include <assert.h>
 #include <string.h>
 
 /* -------------------------------------------------------------------------
@@ -188,7 +189,7 @@ static void MFX_ConfigureKnobs(void)
 
     memcpy(knobs.acc_orientation,  "enu", 4);
     memcpy(knobs.gyro_orientation, "enu", 4);
-    memcpy(knobs.mag_orientation,  "wnd", 4); /* LIS2MDL driver output: W, N, U */
+    memcpy(knobs.mag_orientation,  "wnd", 4); /* LIS2MDL driver output: W, N, D */
     knobs.output_type              = MFX_ENGINE_OUTPUT_ENU;
     knobs.LMode                    = 1;           /* static gyro bias learning */
     knobs.modx                     = 1;           /* no decimation             */
@@ -216,6 +217,11 @@ void FS_Fusion_Init(void)
 
     fusion_enabled = (bool)cfg->enable_fusion;
     if (!fusion_enabled) return;
+
+    /* Sanity-check that our static buffer still covers the library's state size.
+     * MotionFX_GetStateSize() is the only public API that returns this value.
+     * Fires in Debug builds (NDEBUG not defined); silent no-op in Release. */
+    assert(MotionFX_GetStateSize() <= MFX_STATE_SIZE);
 
     /* 1. Open the library gate so all MotionFX functions execute normally */
     MFX_SetGateByte();
@@ -281,14 +287,14 @@ void FS_Fusion_UpdateMag(int16_t x, int16_t y, int16_t z)
     sy -= s_hi_ut50[1];
     sz -= s_hi_ut50[2];
 
-    /* Pass driver-frame values directly.  The LIS2MDL is mounted on the bottom
-     * of the PCB: raw sensor axes are W, N, D.  The mag.c driver negates Z
-     * (Down → Up), so the driver output frame is W, N, U.  MotionFX is told
-     * mag_orientation="wnu" and applies the West→East negation internally;
-     * no manual axis flip is needed here. */
+    /* The LIS2MDL is mounted on the back of the PCB; raw Z points Down.
+     * mag.c negates Z so driver output is (West, North, Up).
+     * Hard-iron subtraction above happens in that same (W, N, Up) frame.
+     * mag_orientation="wnd" tells MotionFX the input Z is Down, so we
+     * negate sz here to convert Up → Down before passing to the library. */
     s_mag_ut50[0] = sx;
     s_mag_ut50[1] = sy;
-    s_mag_ut50[2] = sz;
+    s_mag_ut50[2] = -sz;
 
     s_mag_fresh = true;
 }

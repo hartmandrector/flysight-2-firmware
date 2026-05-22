@@ -59,6 +59,7 @@
 // Fusion AHRS magnetometer calibration (runtime override)
 #define SD_CMD_SET_FUSION_MAG_HARD 0x20 // Payload: [x_lsb x_msb y_lsb y_msb z_lsb z_msb] (3 × int16_t milligauss, little-endian)
 #define SD_CMD_SET_FUSION_MAG_SOFT 0x21 // Payload: [m0_lsb ...m0_msb m1... m8_msb] (9 × int32_t scaled by 1000000, little-endian)
+#define SD_CMD_RESET_MAG_CAL       0x22 // Payload: (none) — clears hard iron, deletes MAGCAL.BIN, restarts calibration
 // ... other future SD specific commands, e.g., for enabling/disabling other sensor streams over BLE ...
 
 /**

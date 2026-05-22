@@ -126,8 +126,8 @@ static const char defaultConfig[] =
 		"; Note: Magnetometer does not support power-down via ODR.\n"
 		";       To disable magnetometer, use Enable_Mag: 0\n"
 		";\n"
-		"Enable_Mag:    1 ; Enable magnetometer (0 = off, 1 = on)\n"
-		"Mag_ODR:       0 ; 10 Hz\n"
+		";Enable_Mag:    1 ; Enable magnetometer (0 = off, 1 = on)\n"
+		"Mag_ODR:       3 ; 100 Hz\n"
 		"\n"
 		"; Accelerometer (LSM6DSO) - Accel_ODR:\n"
 		";   0  = Power-down\n"
@@ -143,9 +143,9 @@ static const char defaultConfig[] =
 		";   10 = 6666 Hz (high-performance, maximum)\n"
 		";   11 = 1.6 Hz (ultra-low-power)\n"
 		";\n"
-		"Enable_IMU:    1 ; Enable IMU (accel + gyro) (0 = off, 1 = on)\n"
-		"Accel_ODR:     1 ; 12.5 Hz\n"
-		"Accel_FS:      0 ; Accelerometer full scale\n"
+		";Enable_IMU:    1 ; Enable IMU (accel + gyro) (0 = off, 1 = on)\n"
+		"Accel_ODR:     4 ; 104 Hz\n"
+		";Accel_FS:      1 ; Accelerometer full scale\n"
 		"                 ;   0 = ±2 g\n"
 		"                 ;   1 = ±4 g\n"
 		"                 ;   2 = ±8 g\n"
@@ -167,8 +167,8 @@ static const char defaultConfig[] =
 		"; Note: Gyro_ODR values 0-10 only. ODR value 11 (1.6 Hz)\n"
 		";       is not supported for gyroscope.\n"
 		";\n"
-		"Gyro_ODR:      1 ; 12.5 Hz\n"
-		"Gyro_FS:       0 ; Gyroscope full scale\n"
+		"Gyro_ODR:      4 ; 104 Hz\n"
+		";Gyro_FS:       3 ; Gyroscope full scale\n"
 		"                 ;   0 = ±250 dps\n"
 		"                 ;   1 = ±500 dps\n"
 		"                 ;   2 = ±1000 dps\n"
@@ -215,8 +215,8 @@ static const char defaultConfig[] =
 		"; Sensor Fusion (AHRS)\n"
 		";\n"
 		"; Enable_Fusion: Enable 9-DOF sensor fusion for orientation tracking\n"
-		";   0 = Disabled (default)\n"
-		";   1 = Enabled (outputs quaternion, heading, pitch, roll)\n"
+		";   0 = Disabled\n"
+		";   1 = Enabled (outputs quaternion, heading, pitch, roll) (default)\n"
 		";\n"
 		"; Advanced calibration parameters (Fusion_Gain, Fusion_Accel_Reject,\n"
 		"; Fusion_Mag_Reject, calibration matrices) are available but not\n"
@@ -281,10 +281,10 @@ void FS_Config_Init(void)
 
 	config.baro_odr       = 2;
 	config.hum_odr        = 1;
-	config.mag_odr        = 0;
-	config.accel_odr      = 1;
+	config.mag_odr        = 3;
+	config.accel_odr      = 4;
 	config.accel_fs       = 1;
-	config.gyro_odr       = 1;
+	config.gyro_odr       = 4;
 	config.gyro_fs        = 3;
 
 	config.ble_baro_divider  = 0;  // Auto-calculate

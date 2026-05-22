@@ -87,4 +87,17 @@ MagCal_Quality_t MagCal_GetQuality(void);
  */
 bool MagCal_GetHardIron(float hi_gauss[3]);
 
+/**
+ * @brief  Clear the current calibration and restart the algorithm from scratch.
+ *
+ * Clears the in-RAM hard iron estimate and quality level, deletes MAGCAL.BIN
+ * from the SD card, zeros the fusion hard iron immediately, and restarts
+ * MotionFX_MagCal_init so the algorithm begins collecting fresh samples.
+ *
+ * Intended for use via BLE command when the device has moved to a new
+ * magnetic environment and the old calibration is no longer valid.
+ * Must only be called while active mode is running (FatFS mounted, log active).
+ */
+void MagCal_Reset(void);
+
 #endif /* MAG_CAL_H_ */

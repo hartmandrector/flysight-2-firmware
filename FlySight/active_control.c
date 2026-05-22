@@ -109,11 +109,15 @@ void FS_ActiveControl_Init(void)
 	// Initialize sensor fusion
 	FS_Fusion_Init();
 
-	// Initialize magnetometer hard iron calibration
-	MagCal_Init();
-
-	// Start sensor fusion (after MagCal so hard iron is pre-loaded)
+	// Start sensor fusion before MagCal so that MotionFX_setKnobs (called
+	// inside FS_Fusion_Start) cannot clobber the MotionFX MagCal global
+	// state that MagCal_Init / MagCal_StartAlgorithm writes next.
 	FS_Fusion_Start();
+
+	// Initialize magnetometer hard iron calibration (must run AFTER
+	// FS_Fusion_Start so MagCal_StartAlgorithm runs last and its
+	// state+0x48=1 / MotionFX_MagCal_init settings are not overwritten).
+	MagCal_Init();
 }
 
 void FS_ActiveControl_DeInit(void)

@@ -280,6 +280,12 @@ Timestamp semantics:
                     *   Compensates for magnetic field distortion. Requires advanced calibration procedure.
                     *   Current limitation: `SD_Control_Point` maximum length is 20 bytes, so this command cannot be sent as documented until characteristic length/protocol framing is extended.
                     *   Changes take effect immediately and persist until power cycle (not saved to config.txt).
+                *   `0x22` (`SD_CMD_RESET_MAG_CAL`): Reset magnetometer hard-iron calibration and restart collection from scratch.
+                    *   Payload: (none). (Total length: 1 byte)
+                    *   Clears the in-RAM hard iron estimate and quality level, deletes `MAGCAL.BIN` from the SD card, zeroes the fusion hard iron correction immediately, and restarts the MotionFX MagCal algorithm.
+                    *   Use this when the device has moved to a new magnetic environment (e.g., different country, near new interference sources) and the stored calibration is no longer valid.
+                    *   After sending this command, tumble the device through as many orientations as possible to allow the sphere fitter to converge. Quality progresses UNKNOWN → POOR → OK → GOOD; the best calibration is automatically saved to `MAGCAL.BIN` when GOOD is reached.
+                    *   **Only valid in Active Mode** (SD card must be mounted). Returns `CP_STATUS_SUCCESS` immediately; calibration runs in the background.
         *   **Indication Responses (FlySight to Central, if indications enabled):**
             *   Format: `[0xF0 (CP_RESPONSE_ID)] [Request Opcode] [Status] [Optional Data]`
             *   For `SD_CMD_SET_GNSS_BLE_MASK (0x01)`:
@@ -308,6 +314,9 @@ Timestamp semantics:
             *   For `SD_CMD_SET_FUSION_MAG_SOFT (0x21)`:
                 *   Success: `[0xF0] [0x21] [0x01 (CP_STATUS_SUCCESS)]`
                 *   Invalid Param: `[0xF0] [0x21] [0x03 (CP_STATUS_INVALID_PARAMETER)]` (incorrect payload length)
+            *   For `SD_CMD_RESET_MAG_CAL (0x22)`:
+                *   Success: `[0xF0] [0x22] [0x01 (CP_STATUS_SUCCESS)]`
+                *   Invalid Param: `[0xF0] [0x22] [0x03 (CP_STATUS_INVALID_PARAMETER)]` (non-empty payload)
             *   For unknown command:
                 *   `[0xF0] [Received Opcode] [0x02 (CP_STATUS_CMD_NOT_SUPPORTED)]`
 
