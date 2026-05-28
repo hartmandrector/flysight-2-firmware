@@ -23,11 +23,13 @@
 
 #include "mag_cal.h"
 #include "app_conf.h"
+#include "config.h"
 #include "ff.h"
 #include "fusion_integration.h"
 #include "log.h"
 #include "motion_fx.h"
 #include "main.h"
+#include "sensor_odr.h"
 #include "stm32_seq.h"
 #include <math.h>
 
@@ -66,13 +68,19 @@ typedef struct
 #define UT50_TO_GAUSS        (0.5f)             /* float uT/50 -> float gauss */
 
 /*
- * MagCal is initialised with the nominal inter-call period (ms).
- * The library also uses the time_stamp field in each input for accurate
- * timing, so this value is used mainly for algorithm initialisation.
+ * Maximum rate at which samples are fed to the MotionFX sphere fitter.
+ * At 100 Hz ODR the sphere buffer fills in ~2 s from a narrow arc of
+ * orientations, which produces UNKNOWN fits.  Capping at MAGCAL_MAX_HZ
+ * ensures the device has moved appreciably between successive accepted
+ * samples, enforcing angular diversity in the buffer.
  *
- * Default Mag_ODR = 0 → 10 Hz → 100 ms period.
+ * The actual gate period is computed from the configured mag ODR at
+ * MagCal_StartAlgorithm() time and stored in s_sample_period_ms.
+ * If the ODR period is already longer than the cap, all samples pass through.
+ *
+ * 25 Hz matches the effective rate used by ST's MOTENV1 reference app.
  */
-#define MAGCAL_SAMPLE_PERIOD_MS   100   /* 10 Hz default mag ODR */
+#define MAGCAL_MAX_HZ   25U   /* sphere-fitter feed rate cap */
 
 /* ---- Module-level persistent state (survives active/sleep transitions) ---- */
 
@@ -114,6 +122,9 @@ static uint32_t s_state_base = 0;
 
 /* Subsample gate: timestamp of last call forwarded to MagCal library (ms) */
 static uint32_t s_last_cal_tick = 0;
+
+/* Gate period (ms) computed from mag ODR and MAGCAL_MAX_HZ at init time */
+static uint32_t s_sample_period_ms = 100;
 
 /* ---- Internal helpers ---- */
 
@@ -329,6 +340,18 @@ static void MagCal_Save(void)
  */
 static void MagCal_StartAlgorithm(void)
 {
+    /* Compute gate period from configured mag ODR, capped at MAGCAL_MAX_HZ.
+     * At 100 Hz ODR: odr_period=10ms, target=40ms → s_sample_period_ms=40 (25 Hz)
+     * At  10 Hz ODR: odr_period=100ms, target=40ms → s_sample_period_ms=100 (pass all) */
+    {
+        const FS_Config_Data_t *cfg = FS_Config_Get();
+        uint8_t  odr_idx        = (cfg->mag_odr < MAG_ODR_TABLE_SIZE) ? cfg->mag_odr : 0;
+        uint16_t mag_hz         = mag_odr_table[odr_idx];
+        uint32_t odr_period_ms  = (mag_hz > 0U) ? (1000U / mag_hz) : 100U;
+        uint32_t target_ms      = 1000U / MAGCAL_MAX_HZ;  /* 40 ms at 25 Hz */
+        s_sample_period_ms = (odr_period_ms > target_ms) ? odr_period_ms : target_ms;
+    }
+
     /* Strip Thumb bit to get raw instruction address */
     const uint32_t fn = (uint32_t)(MotionFX_MagCal_init) & ~1U;
     /* Pool entry at fn+0x10C holds the library global state pointer */
@@ -336,8 +359,8 @@ static void MagCal_StartAlgorithm(void)
     /* Gate byte: enables all three MagCal functions */
     *((volatile uint8_t *)(state_base + 964)) = 1;   /* state + 0x3C4 */
 
-    /* (Re)start the MagCal algorithm */
-    MotionFX_MagCal_init(MAGCAL_SAMPLE_PERIOD_MS, 1);
+    /* (Re)start the MagCal algorithm with the computed period */
+    MotionFX_MagCal_init((int)s_sample_period_ms, 1);
 
     /*
      * Sphere-fitter enable flag: MagCal_init(100,1) clears state[0x48]
@@ -416,12 +439,14 @@ void MagCal_Reset(void)
 
 void MagCal_Update(int16_t x, int16_t y, int16_t z)
 {
-    /* Subsample to MAGCAL_SAMPLE_PERIOD_MS (10 Hz) regardless of mag ODR.
+    /* Subsample to s_sample_period_ms regardless of mag ODR.
      * Without this gate, a high-ODR setting (e.g. 100 Hz) causes the
      * sphere buffer to fill in ~2 s — far too fast for adequate tumbling
-     * coverage — so every sphere fit returns UNKNOWN. */
+     * coverage — so every sphere fit returns UNKNOWN.
+     * s_sample_period_ms is set in MagCal_StartAlgorithm() based on the
+     * configured ODR capped at MAGCAL_MAX_HZ (25 Hz = 40 ms). */
     uint32_t now = HAL_GetTick();
-    if ((now - s_last_cal_tick) < MAGCAL_SAMPLE_PERIOD_MS)
+    if ((now - s_last_cal_tick) < s_sample_period_ms)
     {
         return;
     }

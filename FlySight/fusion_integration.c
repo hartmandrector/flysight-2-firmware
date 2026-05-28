@@ -197,9 +197,9 @@ static void MFX_ConfigureKnobs(void)
     knobs.output_type              = MFX_ENGINE_OUTPUT_ENU;
     knobs.LMode                    = 1;           /* static gyro bias learning */
     knobs.modx                     = 1;           /* no decimation             */
-    knobs.gbias_acc_th_sc          = 2.0f * 0.000765f;
-    knobs.gbias_gyro_th_sc         = 2.0f * 0.002f;
-    knobs.gbias_mag_th_sc          = 2.0f * 0.0015f;
+    knobs.gbias_acc_th_sc          = 0.000765f;
+    knobs.gbias_gyro_th_sc         = 0.002f;
+    knobs.gbias_mag_th_sc          = 0.0015f;
 
     MotionFX_setKnobs((MFXState_t)s_mfxstate, &knobs);
 #if MFX_6DOF_ONLY
