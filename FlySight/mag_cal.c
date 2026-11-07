@@ -78,9 +78,12 @@ typedef struct
  * MagCal_StartAlgorithm() time and stored in s_sample_period_ms.
  * If the ODR period is already longer than the cap, all samples pass through.
  *
- * 25 Hz matches the effective rate used by ST's MOTENV1 reference app.
+ * 10 Hz gives a ~30 s fill window (300 samples / 10 Hz) which is long enough
+ * to cover all orientations in a mounted/helmet calibration.  25 Hz was too
+ * fast (12 s window) for a user to achieve sufficient angular coverage while
+ * wearing the device.
  */
-#define MAGCAL_MAX_HZ   25U   /* sphere-fitter feed rate cap */
+#define MAGCAL_MAX_HZ   10U   /* sphere-fitter feed rate cap */
 
 /* ---- Module-level persistent state (survives active/sleep transitions) ---- */
 
@@ -348,7 +351,7 @@ static void MagCal_StartAlgorithm(void)
         uint8_t  odr_idx        = (cfg->mag_odr < MAG_ODR_TABLE_SIZE) ? cfg->mag_odr : 0;
         uint16_t mag_hz         = mag_odr_table[odr_idx];
         uint32_t odr_period_ms  = (mag_hz > 0U) ? (1000U / mag_hz) : 100U;
-        uint32_t target_ms      = 1000U / MAGCAL_MAX_HZ;  /* 40 ms at 25 Hz */
+        uint32_t target_ms      = 1000U / MAGCAL_MAX_HZ;  /* 100 ms at 10 Hz */
         s_sample_period_ms = (odr_period_ms > target_ms) ? odr_period_ms : target_ms;
     }
 
@@ -444,7 +447,7 @@ void MagCal_Update(int16_t x, int16_t y, int16_t z)
      * sphere buffer to fill in ~2 s — far too fast for adequate tumbling
      * coverage — so every sphere fit returns UNKNOWN.
      * s_sample_period_ms is set in MagCal_StartAlgorithm() based on the
-     * configured ODR capped at MAGCAL_MAX_HZ (25 Hz = 40 ms). */
+     * configured ODR capped at MAGCAL_MAX_HZ (10 Hz = 100 ms). */
     uint32_t now = HAL_GetTick();
     if ((now - s_last_cal_tick) < s_sample_period_ms)
     {

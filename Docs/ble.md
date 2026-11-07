@@ -425,7 +425,7 @@ Timestamp semantics:
                 *   `q_x` (int16_t). Quaternion X component × 10000. (2 bytes)
                 *   `q_y` (int16_t). Quaternion Y component × 10000. (2 bytes)
                 *   `q_z` (int16_t). Quaternion Z component × 10000. (2 bytes)
-                *   **Note:** Quaternion uses North-West-Up (NWU) coordinate frame. When sensor fusion is disabled (`Enable_Fusion=0` in config), identity quaternion is sent (10000,0,0,0). Magnitude should equal 10000 (normalized). To reconstruct float values: `q_w_float = q_w / 10000.0`. To convert to Euler angles or rotation matrices, use standard quaternion math libraries.
+                *   **Note:** Quaternion uses East-North-Up (ENU) coordinate frame. Identity quaternion (1,0,0,0) represents the device flat with the front edge pointing North. When sensor fusion is disabled (`Enable_Fusion=0` in config), identity quaternion is sent (10000,0,0,0). Magnitude should equal 10000 (normalized). To reconstruct float values: `q_w_float = q_w / 10000.0`. To convert to Euler angles or rotation matrices, use standard quaternion math libraries.
         *   Default Mask: `0xF0` (all fields enabled including quaternion).
         *   **Transmission Order:** When IMU data is available, accelerometer packets are transmitted **first**, followed by gyroscope packets.
 
@@ -570,7 +570,7 @@ FlySight 2 also implements standard BLE services:
     *   **Default Masks:** Most sensors enable all fields by default (time, sensor data, temperature). Gyro includes quaternion by default when fusion is enabled.
 *   **Coordinate Frames:**
     *   **IMU (Accelerometer/Gyroscope):** Uses the device's physical coordinate system. Refer to hardware documentation for axis orientation.
-    *   **Quaternion:** North-West-Up (NWU) frame when sensor fusion is enabled. Identity quaternion (1, 0, 0, 0) when fusion is disabled.
+    *   **Quaternion:** East-North-Up (ENU) frame when sensor fusion is enabled. Identity quaternion (1, 0, 0, 0) when fusion is disabled.
     *   **GNSS:** Standard WGS84 coordinate system (latitude/longitude in degrees × 10⁷, altitude in mm).
 *   **Data Type Precision:**
     *   **Accelerometer:** int32_t, g × 100000 (e.g., 1g = 100000, 9.81m/s² = 100000)
