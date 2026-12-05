@@ -195,8 +195,18 @@ Findings and fixes so far (from code review):
 
   The remaining scatter is load-dependent. EXTI3 at priority 1 still waits
   for a running priority-1 SPI1 DMA ISR, and that ISR's `Custom_*_Update`
-  BLE calls block on CPU2. **Next (with B2):** EXTI3 → priority 0, capture
-  only, and do the `$TIME` labelling/callback work in task context.
+  BLE calls block on CPU2.
+- **Clean A/B after the init-order fix (12-05, 22:03 vs 22:06):**
+
+  | Fusion | PPS edge scatter |
+  |---|---|
+  | `Enable_Fusion: 0` | sd 4.2 µs, max 24 µs |
+  | `Enable_Fusion: 1` | sd 363 µs, max 1877 µs (old-firmware level) |
+
+  **Confirmed:** MotionFX running inside the priority-1 IMU DMA ISR is the
+  dominant PPS latency source.
+  **Next (with B2):** EXTI3 → priority 0, capture only, and do the `$TIME`
+  labelling/callback work in task context.
   IMU dt is clean: sd 3.5 µs, no duplicates after `4efaf11`.
 - **Fork-only problem: MotionFX runs inside that priority-1 ISR**
   (`FS_Fusion_UpdateIMU` in `active_control.c`).
