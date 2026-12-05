@@ -211,6 +211,7 @@ static const char defaultConfig[] =
 		"BLE_Accel_Divider: 0 ; Auto-calculate (recommended)\n"
 		"BLE_Gyro_Divider:  0 ; Auto-calculate (recommended)\n"
 		"BLE_Mag_Divider:   0 ; Auto-calculate (recommended)\n"
+		"BLE_Att_Divider:   0 ; Auto-calculate (recommended)\n"
 		"\n"
 		"; Sensor Fusion (ESKF)\n"
 		";\n"
@@ -218,7 +219,16 @@ static const char defaultConfig[] =
 		";   0 = Disabled\n"
 		";   1 = Enabled (default)\n"
 		";\n"
-		"Enable_Fusion:     1 ; 0 = off, 1 = on\n";
+		"; Att_Rate: $ATT / Bluetooth attitude output rate in Hz (1-200).\n"
+		";   Each output is the filter state at a real IMU sample, so\n"
+		";   output spacing varies by up to one IMU sample period.\n"
+		";\n"
+		"; Fusion_GNSS_Lag: GNSS velocity latency in ms (0-500). Velocity\n"
+		";   measurements are applied this much before their epoch.\n"
+		";\n"
+		"Enable_Fusion:     1 ; 0 = off, 1 = on\n"
+		"Att_Rate:         60 ; Hz\n"
+		"Fusion_GNSS_Lag:   0 ; ms\n";
 
 void FS_Config_Init(void)
 {
@@ -288,9 +298,12 @@ void FS_Config_Init(void)
 	config.ble_accel_divider = 0;  // Auto-calculate
 	config.ble_gyro_divider  = 0;  // Auto-calculate
 	config.ble_mag_divider   = 0;  // Auto-calculate
+	config.ble_att_divider   = 0;  // Auto-calculate
 
 	// Sensor fusion (ESKF) defaults
 	config.enable_fusion       = 1;     // Enabled by default
+	config.att_rate            = 60;    // Hz
+	config.fusion_gnss_lag     = 0;     // ms
 
 	config.lat            = 0;
 	config.lon            = 0;
@@ -404,9 +417,12 @@ FS_Config_Result_t FS_Config_Read(const char *filename)
 		HANDLE_VALUE("BLE_Accel_Divider", config.ble_accel_divider, val, val >= 0 && val <= 65535);
 		HANDLE_VALUE("BLE_Gyro_Divider",  config.ble_gyro_divider,  val, val >= 0 && val <= 65535);
 		HANDLE_VALUE("BLE_Mag_Divider",   config.ble_mag_divider,   val, val >= 0 && val <= 65535);
+		HANDLE_VALUE("BLE_Att_Divider",   config.ble_att_divider,   val, val >= 0 && val <= 65535);
 
 		// Sensor fusion (ESKF)
 		HANDLE_VALUE("Enable_Fusion",       config.enable_fusion,       val, val == 0 || val == 1);
+		HANDLE_VALUE("Att_Rate",            config.att_rate,            val, val >= 1 && val <= 200);
+		HANDLE_VALUE("Fusion_GNSS_Lag",     config.fusion_gnss_lag,     val, val >= 0 && val <= 500);
 
 		HANDLE_VALUE("Lat",       config.lat,          val, val >= -900000000 && val <= 900000000);
 		HANDLE_VALUE("Lon",       config.lon,          val, val >= -1800000000 && val <= 1800000000);

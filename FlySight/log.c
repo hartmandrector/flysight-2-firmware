@@ -53,6 +53,7 @@ extern RTC_HandleTypeDef hrtc;
 #define GNSS_COUNT  6
 #define TIME_COUNT  2
 #define TMRK_COUNT  2
+#define ATT_COUNT   16
 #define RAW_COUNT   5
 #define IMU_COUNT   667
 #define VBAT_COUNT  2
@@ -95,6 +96,11 @@ static          FS_TimeMark_Data_t tmrkBuf[TMRK_COUNT]; // data buffer
 static          uint32_t       tmrkRdI;             // read index
 static volatile uint32_t       tmrkWrI;             // write index
 static          uint32_t       tmrkUsed;            // buffer used
+
+static          FS_Attitude_Data_t attBuf[ATT_COUNT]; // data buffer
+static          uint32_t       attRdI;              // read index
+static volatile uint32_t       attWrI;              // write index
+static          uint32_t       attUsed;             // buffer used
 
 static          FS_GNSS_Raw_t  rawBuf[RAW_COUNT];   // data buffer
 static          uint32_t       rawRdI;              // read index
@@ -150,6 +156,7 @@ typedef enum
 	FS_LOG_SENSOR_MAG,
 	FS_LOG_SENSOR_TIME,
 	FS_LOG_SENSOR_TMRK,
+	FS_LOG_SENSOR_ATT,
 	FS_LOG_SENSOR_IMU,
 	FS_LOG_SENSOR_VBAT
 } FS_Log_SensorType_t ;
@@ -282,6 +289,7 @@ static FS_Log_SensorType_t FS_Log_GetNextSensor(void)
 	HANDLE_SENSOR(magRdI,  magWrI,  magBuf,  MAG_COUNT,  FS_LOG_SENSOR_MAG);
 	HANDLE_SENSOR(timeRdI, timeWrI, timeBuf, TIME_COUNT, FS_LOG_SENSOR_TIME);
 	HANDLE_SENSOR(tmrkRdI, tmrkWrI, tmrkBuf, TMRK_COUNT, FS_LOG_SENSOR_TMRK);
+	HANDLE_SENSOR(attRdI,  attWrI,  attBuf,  ATT_COUNT,  FS_LOG_SENSOR_ATT);
 	HANDLE_SENSOR(imuRdI,  imuWrI,  imuBuf,  IMU_COUNT,  FS_LOG_SENSOR_IMU);
 	HANDLE_SENSOR(vbatRdI, vbatWrI, vbatBuf, VBAT_COUNT, FS_LOG_SENSOR_VBAT);
 
@@ -545,6 +553,39 @@ void FS_Log_UpdateTimeMark(void)
 	++tmrkRdI;
 }
 
+void FS_Log_UpdateAttitude(void)
+{
+	char row[150];
+
+	if (!(enable_flags & FS_LOG_ENABLE_SENSOR))
+	{
+		Error_Handler();
+	}
+
+	// Get current data point
+	FS_Attitude_Data_t *att = &attBuf[attRdI % ATT_COUNT];
+
+	// Write to disk
+	char *ptr = row + sizeof(row);
+
+	*(--ptr) = '\n';
+	ptr = writeInt32ToBuf(ptr, att->q[3], 5, 1, '\r');
+	ptr = writeInt32ToBuf(ptr, att->q[2], 5, 1, ',');
+	ptr = writeInt32ToBuf(ptr, att->q[1], 5, 1, ',');
+	ptr = writeInt32ToBuf(ptr, att->q[0], 5, 1, ',');
+	ptr = writeInt64ToBuf(ptr, att->time, 6, 1, ',');
+	*(--ptr) = ',';
+	*(--ptr) = 'T';
+	*(--ptr) = 'T';
+	*(--ptr) = 'A';
+	*(--ptr) = '$';
+
+	FS_Log_WriteSensorBatch(ptr, row + sizeof(row) - ptr);
+
+	// Increment read index
+	++attRdI;
+}
+
 void FS_Log_UpdateRaw(void)
 {
 	UINT bw;
@@ -712,6 +753,9 @@ static void FS_Log_Update(void)
 		case FS_LOG_SENSOR_TMRK:
 			FS_Log_UpdateTimeMark();
 			break;
+		case FS_LOG_SENSOR_ATT:
+			FS_Log_UpdateAttitude();
+			break;
 		case FS_LOG_SENSOR_IMU:
 			FS_Log_UpdateIMU();
 			break;
@@ -872,6 +916,8 @@ static void FS_Log_WriteSensorHeader(void)
 	FS_Log_WriteSensorBatchString("$UNIT,TIME,s,s,\n");
 	FS_Log_WriteSensorBatchString("$COL,TMRK,time,tow,week,count,acc,flags\n");
 	FS_Log_WriteSensorBatchString("$UNIT,TMRK,s,s,,,ns,\n");
+	FS_Log_WriteSensorBatchString("$COL,ATT,time,q_w,q_x,q_y,q_z\n");
+	FS_Log_WriteSensorBatchString("$UNIT,ATT,s,,,,\n");
 	FS_Log_WriteSensorBatchString("$COL,VBAT,time,voltage\n");
 	FS_Log_WriteSensorBatchString("$UNIT,VBAT,s,volt\n");
 	FS_Log_WriteSensorBatchString("$DATA\n");
@@ -980,6 +1026,10 @@ HAL_StatusTypeDef FS_Log_Init(uint32_t temp_folder, uint8_t flags)
 	tmrkRdI = 0;
 	tmrkWrI = 0;
 	tmrkUsed = 0;
+
+	attRdI = 0;
+	attWrI = 0;
+	attUsed = 0;
 
 	rawRdI = 0;
 	rawWrI = 0;
@@ -1140,6 +1190,7 @@ void FS_Log_DeInit(uint32_t temp_folder)
 		FS_Log_WriteEvent("%lu/%lu slots used in $GNSS message buffer", gnssUsed, GNSS_COUNT);
 		FS_Log_WriteEvent("%lu/%lu slots used in $TIME message buffer", timeUsed, TIME_COUNT);
 		FS_Log_WriteEvent("%lu/%lu slots used in $TMRK message buffer", tmrkUsed, TMRK_COUNT);
+		FS_Log_WriteEvent("%lu/%lu slots used in $ATT message buffer",  attUsed, ATT_COUNT);
 		FS_Log_WriteEvent("%lu/%lu slots used in $RAW message buffer",  rawUsed, RAW_COUNT);
 		FS_Log_WriteEvent("%lu/%lu slots used in $IMU message buffer",  imuUsed, IMU_COUNT);
 		FS_Log_WriteEvent("%lu/%lu slots used in $VBAT message buffer", vbatUsed, VBAT_COUNT);
@@ -1368,6 +1419,30 @@ void FS_Log_WriteTimeMark(const FS_TimeMark_Data_t *current)
 	{
 		// Update buffer statistics
 		tmrkUsed = TMRK_COUNT;
+	}
+}
+
+void FS_Log_WriteAttitude(const FS_Attitude_Data_t *current)
+{
+	if (logState != LOG_STATE_ACTIVE) return;
+	if (!(enable_flags & FS_LOG_ENABLE_SENSOR)) return;
+
+	if (attWrI < attRdI + ATT_COUNT)
+	{
+		// Copy to circular buffer
+		FS_Attitude_Data_t *saved = &attBuf[attWrI % ATT_COUNT];
+		memcpy(saved, current, sizeof(FS_Attitude_Data_t));
+
+		// Increment write index
+		++attWrI;
+
+		// Update buffer statistics
+		attUsed = MAX(attUsed, attWrI - attRdI);
+	}
+	else
+	{
+		// Update buffer statistics
+		attUsed = ATT_COUNT;
 	}
 }
 

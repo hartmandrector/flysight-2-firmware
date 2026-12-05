@@ -25,6 +25,7 @@
 #define LOG_H_
 
 #include "stm32wbxx_hal.h"
+#include "attitude.h"
 #include "baro.h"
 #include "gnss.h"
 #include "hum.h"
@@ -52,6 +53,7 @@ void FS_Log_WriteMagData(const FS_Mag_Data_t *current);
 void FS_Log_WriteGNSSData(const FS_GNSS_Data_t *current);
 void FS_Log_WriteGNSSTime(const FS_GNSS_Time_t *current);
 void FS_Log_WriteTimeMark(const FS_TimeMark_Data_t *current);
+void FS_Log_WriteAttitude(const FS_Attitude_Data_t *current);
 void FS_Log_WriteGNSSRaw(const FS_GNSS_Raw_t *current);
 void FS_Log_WriteIMUData(const FS_IMU_Data_t *current);
 void FS_Log_WriteVBATData(const FS_VBAT_Data_t *current);

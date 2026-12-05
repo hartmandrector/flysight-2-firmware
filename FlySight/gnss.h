@@ -99,6 +99,10 @@ void FS_GNSS_Timepulse(void);
 const FS_GNSS_Time_t *FS_GNSS_GetTime(void);
 void FS_GNSS_TimeReady_SetCallback(void (*callback)(bool));
 
+/* Sensor time of the latest NAV-PVT epoch, via the last labelled PPS edge.
+ * False if the PVT time is not valid or no edge was labelled recently. */
+bool FS_GNSS_GetPvtEpochTicks(uint64_t *ticks);
+
 const FS_GNSS_Raw_t *FS_GNSS_GetRaw(void);
 void FS_GNSS_RawReady_SetCallback(void (*callback)(void));
 

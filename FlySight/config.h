@@ -171,6 +171,7 @@ typedef struct
 	uint16_t ble_accel_divider;  // BLE divider for accelerometer (0 = auto-calculate)
 	uint16_t ble_gyro_divider;   // BLE divider for gyroscope (0 = auto-calculate)
 	uint16_t ble_mag_divider;    // BLE divider for magnetometer (0 = auto-calculate)
+	uint16_t ble_att_divider;    // BLE divider for attitude (0 = auto-calculate)
 
 	int32_t  lat;
 	int32_t  lon;
@@ -192,6 +193,8 @@ typedef struct
 
 	// Sensor fusion settings
 	uint8_t  enable_fusion;       // Enable the on-device ESKF (attitude)
+	uint16_t att_rate;            // $ATT / attitude output rate (Hz)
+	int16_t  fusion_gnss_lag;     // GNSS velocity latency (ms), subtracted from the PVT epoch
 } FS_Config_Data_t;
 
 typedef enum {

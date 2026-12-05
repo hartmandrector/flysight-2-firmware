@@ -46,6 +46,7 @@
 #include "accel_ble.h"
 #include "gyro_ble.h"
 #include "mag_ble.h"
+#include "attitude.h"
 
 #define LED_BLINK_MSEC      900
 #define LED_BLINK_TICKS     (LED_BLINK_MSEC*1000/CFG_TS_TICK_VAL)
@@ -109,13 +110,17 @@ void FS_ActiveControl_Init(void)
 void FS_ActiveControl_StartFusion(void)
 {
 	// Called after the configuration has been read (Enable_Fusion is only
-	// valid then). The on-device ESKF is started here.
+	// valid then) and after logging is up.
+	FS_Attitude_Start();
 }
 
 void FS_ActiveControl_DeInit(void)
 {
 	// Update state
 	state = FS_CONTROL_INACTIVE;
+
+	// Stop attitude estimation (logs statistics)
+	FS_Attitude_Stop();
 
 	// Delete timer
 	HW_TS_Delete(led_timer_id);
@@ -208,6 +213,9 @@ void FS_ActiveControl_DataReady_Callback(void)
 	// Update BLE characteristic
 	Custom_GNSS_Update(data);
 
+	// GNSS velocity aiding for the attitude filter
+	FS_Attitude_PushGnss(data);
+
 	hasFix = (data->gpsFix == 3);
 }
 
@@ -263,6 +271,9 @@ void FS_IMU_DataReady_Callback(void)
 
 	if (state != FS_CONTROL_ACTIVE) return;
 
+	// Queue for the attitude filter (runs in its own task)
+	FS_Attitude_PushImu(imu_data);
+
 	if (FS_Config_Get()->enable_logging)
 	{
 		// Save to log file
@@ -272,6 +283,17 @@ void FS_IMU_DataReady_Callback(void)
 	// Update BLE characteristics
 	Custom_ACCEL_Update(imu_data);
 	Custom_GYRO_Update(imu_data);
+}
+
+void FS_Attitude_DataReady_Callback(const FS_Attitude_Data_t *att)
+{
+	if (state != FS_CONTROL_ACTIVE) return;
+
+	if (FS_Config_Get()->enable_logging)
+	{
+		// Save to log file
+		FS_Log_WriteAttitude(att);
+	}
 }
 
 void FS_VBAT_ValueReady_Callback(void)

@@ -408,6 +408,10 @@ static bool     pvtTimeValid;	// Latest PVT has valid, resolved UTC time
 static int64_t  pvtUtcMs;		// UTC of latest PVT epoch (ms since 1980-01-06)
 static uint64_t pvtTicks;		// Sensor time latest PVT was parsed
 
+static bool     labelValid;		// A PPS edge has been labelled this session
+static int64_t  labelUtcMs;		// UTC of the last labelled edge (ms since 1980-01-06)
+static uint64_t labelTicks;		// Sensor time of the last labelled edge
+
 static bool     tpValid;		// TIM-TP received since last edge (diagnostic only)
 static uint32_t tpTowMS;
 static uint16_t tpWeek;
@@ -969,6 +973,7 @@ void FS_GNSS_Init(void)
 
 	ppsPending = false;
 	pvtTimeValid = false;
+	labelValid = false;
 	tpValid = false;
 	ppsLabelled = 0;
 	ppsNoTime = 0;
@@ -1226,6 +1231,9 @@ static void FS_GNSS_LabelTimepulse(void)
 		case PPS_LABEL_OK:
 			valid = true;
 			++ppsLabelled;
+			labelValid = true;
+			labelTicks = edgeTicks;
+			labelUtcMs = (int64_t) gnssTime.week * PPS_SECONDS_PER_WEEK * 1000 + gnssTime.towMS;
 			break;
 		case PPS_LABEL_STALE:
 			++ppsStale;
@@ -1258,6 +1266,21 @@ static void FS_GNSS_LabelTimepulse(void)
 const FS_GNSS_Time_t *FS_GNSS_GetTime(void)
 {
 	return &gnssTime;
+}
+
+bool FS_GNSS_GetPvtEpochTicks(uint64_t *ticks)
+{
+	int64_t dms;
+
+	if (!pvtTimeValid || !labelValid) return false;
+
+	// Map the PVT epoch onto the sensor clock through the last labelled PPS
+	// edge; crystal drift (~1 ppm) is negligible within the 2 s allowed.
+	dms = pvtUtcMs - labelUtcMs;
+	if ((dms > 2000) || (dms < -2000)) return false;
+
+	*ticks = labelTicks + (uint64_t) (dms * 1000);
+	return true;
 }
 
 const FS_GNSS_Raw_t *FS_GNSS_GetRaw(void)
