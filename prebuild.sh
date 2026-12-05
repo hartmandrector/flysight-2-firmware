@@ -1,8 +1,10 @@
 #!/bin/bash
 
-GIT_TAG=$(git describe --tags --always)
+SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
-cat << EOF > FlySight/version.h
+GIT_TAG=$(git -C "${SCRIPT_DIR}" describe --tags --always)
+
+cat << EOF > "${SCRIPT_DIR}/FlySight/version.h"
 #ifndef VERSION_H
 #define VERSION_H
 
