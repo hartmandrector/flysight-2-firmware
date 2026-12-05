@@ -400,6 +400,7 @@ static volatile uint64_t ppsTicks;	// Sensor time captured at PPS EXTI entry
 static FS_GNSS_Int_t  gnssInt;
 
 // PPS labelling (TIME-SYNC B2)
+static volatile bool     gnssActive;	// Init done, update task registered
 static volatile bool     ppsPending;	// Edge captured, not yet labelled
 static volatile uint64_t ppsEdgeTicks;	// Sensor time of pending edge
 
@@ -1034,6 +1035,7 @@ void FS_GNSS_Init(void)
 
 	// Initialize GNSS tasks
 	UTIL_SEQ_RegTask(1<<CFG_TASK_FS_GNSS_UPDATE_ID, UTIL_SEQ_RFU, FS_GNSS_Update);
+	gnssActive = true;
 
 	// Initialize GNSS update timer
 	HW_TS_Create(CFG_TIM_PROC_ID_ISR, &timer_id, hw_ts_Repeated, FS_GNSS_Timer);
@@ -1042,6 +1044,10 @@ void FS_GNSS_Init(void)
 
 void FS_GNSS_DeInit(void)
 {
+	// Stop scheduling the update task from PPS edges
+	gnssActive = false;
+	ppsPending = false;
+
 	// Stop DMA transfer
 	HAL_UART_DMAStop(&huart1);
 
@@ -1166,6 +1172,13 @@ void FS_GNSS_TimepulseCapture(void)
  * GNSS task, which labels it after parsing any pending NAV-PVT. */
 void FS_GNSS_Timepulse(void)
 {
+	// The PPS EXTI is enabled at boot, so edges also arrive outside the modes
+	// that run the GNSS driver (where the update task may be unregistered).
+	if (!gnssActive)
+	{
+		return;
+	}
+
 	if (ppsPending)
 	{
 		++ppsOverwritten;
