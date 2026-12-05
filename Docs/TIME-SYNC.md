@@ -1,9 +1,20 @@
 # SENSOR.CSV ↔ GNSS Time Synchronization — Analysis and Plan
 
-Status: **Part B implemented on `developfusion`** (B1: `91109b5`, B2: this
-change). Part A is not started. Bench results are in
-[DEV-ROADMAP.md](DEV-ROADMAP.md) §2.2–2.3.
+Status: **Parts A and B implemented on `developfusion`** (B1 `91109b5`, B2
+`effd7b1`; Part A `FlySight/time_mark.c`, pending bench test). Bench
+results are in [DEV-ROADMAP.md](DEV-ROADMAP.md) §2.2–2.3. Analysis:
+`python Scripts/check_time_sync.py SENSOR.CSV`.
 Branch base: `developfusion` (`v2026.05.13.develop-44-gb9e5f4c`).
+
+Part A as implemented differs from the sequence below in these ways:
+- The pin is lowered when TIM-TM2 arrives, or after 2 timer periods without
+  one, rather than by a separate 100 ms timer.
+- Pairing requires the TM2 rising-edge counter to advance by exactly the
+  number of marks raised since the last paired mark. On a mismatch the
+  record is skipped and the base resynchronized; it is never logged.
+- Marks run only in active mode with GNSS enabled. EVENT.CSV gets
+  logged / timed-out / no-time / mismatch / unexpected counts and the
+  maximum time to raise a mark.
 
 Goal: every SENSOR.CSV sample can be mapped to UTC (and so to TRACK.CSV) to
 **better than 1 ms**, with **no ambiguity**. The mapping must not depend on

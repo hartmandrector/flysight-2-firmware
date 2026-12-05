@@ -31,6 +31,7 @@
 #include "imu.h"
 #include "led.h"
 #include "mag.h"
+#include "time_mark.h"
 #include "vbat.h"
 
 #define FS_LOG_ENABLE_GNSS   0x01
@@ -50,6 +51,7 @@ void FS_Log_WriteHumData(const FS_Hum_Data_t *current);
 void FS_Log_WriteMagData(const FS_Mag_Data_t *current);
 void FS_Log_WriteGNSSData(const FS_GNSS_Data_t *current);
 void FS_Log_WriteGNSSTime(const FS_GNSS_Time_t *current);
+void FS_Log_WriteTimeMark(const FS_TimeMark_Data_t *current);
 void FS_Log_WriteGNSSRaw(const FS_GNSS_Raw_t *current);
 void FS_Log_WriteIMUData(const FS_IMU_Data_t *current);
 void FS_Log_WriteVBATData(const FS_VBAT_Data_t *current);

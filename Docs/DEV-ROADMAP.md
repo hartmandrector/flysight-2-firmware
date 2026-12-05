@@ -158,13 +158,15 @@ Implement the plan in that document:
     - TIM-TP is kept as a diagnostic only. EVENT.CSV logs the counts:
       labelled / skipped (no time, stale, off grid) / overwritten / TIM-TP
       agreement.
-- **Part A** (new reference record): `$TMRK` from an MCU-driven `GNSS_EXTINT`
-  edge and `UBX-TIM-TM2`.
-  - **Rebase on upstream `80fe307` first.** It changes the start-pistol
-    time-mark handling ("only accept the time mark raised for the start
-    tone"). Time marks and start mode are mutually exclusive by mode, but the
-    TM2 handler is shared, so it must route by mode/outstanding-mark.
-- Add `Scripts/check_time_sync.py` (TIME-SYNC §5).
+- **Part A** (**implemented, pending bench test**): `$TMRK` from an
+  MCU-driven `GNSS_EXTINT` edge and `UBX-TIM-TM2`
+  ([time_mark.c](../FlySight/time_mark.c)).
+  - Owns the TM2 callback only in active mode. Start mode sets its own,
+    and the modes never overlap.
+- `Scripts/check_time_sync.py` (**done**) reports:
+  - `$TIME` label errors, missing seconds, and the fit
+  - `$TMRK` time base, accuracy, counter continuity, and the fit
+  - A–B agreement
 
 ### 2.3 IMU / sensor latency and sampling audit
 

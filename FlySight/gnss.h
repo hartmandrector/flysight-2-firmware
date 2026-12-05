@@ -72,8 +72,12 @@ typedef struct
 
 typedef struct
 {
-	uint32_t towMS;     // Time pulse time of week     (ms)
-	uint16_t week;      // Time pulse week number
+	uint32_t towMS;     // Time mark (rising edge) time of week (ms)
+	uint16_t week;      // Time mark (rising edge) week number
+	uint32_t towSubNS;  // Sub-millisecond part of towMS       (ns)
+	uint32_t accEst;    // Accuracy estimate                   (ns)
+	uint16_t count;     // Rising edge counter
+	uint8_t  flags;     // UBX-TIM-TM2 flags
 } FS_GNSS_Int_t;
 
 typedef struct

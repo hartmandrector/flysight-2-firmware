@@ -39,6 +39,7 @@
 #include "sensor.h"
 #include "sensor_time.h"
 #include "state.h"
+#include "time_mark.h"
 #include "vbat.h"
 #include "current_config.h"
 
@@ -172,6 +173,9 @@ void FS_ActiveMode_Init(void)
 	{
 		/* Start GNSS */
 		FS_GNSS_Start();
+
+		/* Start time marks ($TMRK) */
+		FS_TimeMark_Start();
 	}
 	else
 	{
@@ -239,6 +243,9 @@ void FS_ActiveMode_DeInit(void)
 		/* De-initialize ActiveLook interface */
 		FS_ActiveLook_DeInit();
 	}
+
+	/* Stop time marks (no-op if not started) */
+	FS_TimeMark_Stop();
 
 	/* Disable controller */
 	FS_ActiveControl_DeInit();

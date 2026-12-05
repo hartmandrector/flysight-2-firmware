@@ -741,6 +741,10 @@ static void FS_GNSS_HandleTm2(void)
 {
 	gnssInt.towMS = gnssPayload.timTm2.towMsR;
 	gnssInt.week = gnssPayload.timTm2.wnR;
+	gnssInt.towSubNS = gnssPayload.timTm2.towSubMsR;
+	gnssInt.accEst = gnssPayload.timTm2.accEst;
+	gnssInt.count = gnssPayload.timTm2.count;
+	gnssInt.flags = gnssPayload.timTm2.flags;
 
 	if (int_ready_callback)
 	{

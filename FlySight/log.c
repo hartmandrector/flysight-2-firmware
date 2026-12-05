@@ -52,6 +52,7 @@ extern RTC_HandleTypeDef hrtc;
 #define MAG_COUNT   15
 #define GNSS_COUNT  6
 #define TIME_COUNT  2
+#define TMRK_COUNT  2
 #define RAW_COUNT   5
 #define IMU_COUNT   667
 #define VBAT_COUNT  2
@@ -89,6 +90,11 @@ static          FS_GNSS_Time_t timeBuf[TIME_COUNT]; // data buffer
 static          uint32_t       timeRdI;             // read index
 static volatile uint32_t       timeWrI;             // write index
 static          uint32_t       timeUsed;            // buffer used
+
+static          FS_TimeMark_Data_t tmrkBuf[TMRK_COUNT]; // data buffer
+static          uint32_t       tmrkRdI;             // read index
+static volatile uint32_t       tmrkWrI;             // write index
+static          uint32_t       tmrkUsed;            // buffer used
 
 static          FS_GNSS_Raw_t  rawBuf[RAW_COUNT];   // data buffer
 static          uint32_t       rawRdI;              // read index
@@ -143,6 +149,7 @@ typedef enum
 	FS_LOG_SENSOR_HUM,
 	FS_LOG_SENSOR_MAG,
 	FS_LOG_SENSOR_TIME,
+	FS_LOG_SENSOR_TMRK,
 	FS_LOG_SENSOR_IMU,
 	FS_LOG_SENSOR_VBAT
 } FS_Log_SensorType_t ;
@@ -274,6 +281,7 @@ static FS_Log_SensorType_t FS_Log_GetNextSensor(void)
 	HANDLE_SENSOR(humRdI,  humWrI,  humBuf,  HUM_COUNT,  FS_LOG_SENSOR_HUM);
 	HANDLE_SENSOR(magRdI,  magWrI,  magBuf,  MAG_COUNT,  FS_LOG_SENSOR_MAG);
 	HANDLE_SENSOR(timeRdI, timeWrI, timeBuf, TIME_COUNT, FS_LOG_SENSOR_TIME);
+	HANDLE_SENSOR(tmrkRdI, tmrkWrI, tmrkBuf, TMRK_COUNT, FS_LOG_SENSOR_TMRK);
 	HANDLE_SENSOR(imuRdI,  imuWrI,  imuBuf,  IMU_COUNT,  FS_LOG_SENSOR_IMU);
 	HANDLE_SENSOR(vbatRdI, vbatWrI, vbatBuf, VBAT_COUNT, FS_LOG_SENSOR_VBAT);
 
@@ -497,6 +505,46 @@ void FS_Log_UpdateTime(void)
 	++timeRdI;
 }
 
+void FS_Log_UpdateTimeMark(void)
+{
+	static const char hex[] = "0123456789ABCDEF";
+	char row[150];
+
+	if (!(enable_flags & FS_LOG_ENABLE_SENSOR))
+	{
+		Error_Handler();
+	}
+
+	// Get current data point
+	FS_TimeMark_Data_t *mark = &tmrkBuf[tmrkRdI % TMRK_COUNT];
+
+	// Write to disk
+	char *ptr = row + sizeof(row);
+
+	*(--ptr) = '\n';
+	*(--ptr) = '\r';
+	*(--ptr) = hex[mark->flags & 0x0F];
+	*(--ptr) = hex[mark->flags >> 4];
+	*(--ptr) = 'x';
+	*(--ptr) = '0';
+	ptr = writeInt32ToBuf(ptr, mark->accEst, 0, 0, ',');
+	ptr = writeInt32ToBuf(ptr, mark->count,  0, 0, ',');
+	ptr = writeInt32ToBuf(ptr, mark->week,   0, 0, ',');
+	ptr = writeInt64ToBuf(ptr, (int64_t) mark->towMS * 1000000 + mark->towSubNS, 9, 1, ',');
+	ptr = writeInt64ToBuf(ptr, mark->time, 6, 1, ',');
+	*(--ptr) = ',';
+	*(--ptr) = 'K';
+	*(--ptr) = 'R';
+	*(--ptr) = 'M';
+	*(--ptr) = 'T';
+	*(--ptr) = '$';
+
+	FS_Log_WriteSensorBatch(ptr, row + sizeof(row) - ptr);
+
+	// Increment read index
+	++tmrkRdI;
+}
+
 void FS_Log_UpdateRaw(void)
 {
 	UINT bw;
@@ -665,6 +713,9 @@ static void FS_Log_Update(void)
 		case FS_LOG_SENSOR_TIME:
 			FS_Log_UpdateTime();
 			break;
+		case FS_LOG_SENSOR_TMRK:
+			FS_Log_UpdateTimeMark();
+			break;
 		case FS_LOG_SENSOR_IMU:
 			FS_Log_UpdateIMU();
 			break;
@@ -823,6 +874,8 @@ static void FS_Log_WriteSensorHeader(void)
 	FS_Log_WriteSensorBatchString("$UNIT,IMU,s,deg/s,deg/s,deg/s,g,g,g,deg C,,,,\n");
 	FS_Log_WriteSensorBatchString("$COL,TIME,time,tow,week\n");
 	FS_Log_WriteSensorBatchString("$UNIT,TIME,s,s,\n");
+	FS_Log_WriteSensorBatchString("$COL,TMRK,time,tow,week,count,acc,flags\n");
+	FS_Log_WriteSensorBatchString("$UNIT,TMRK,s,s,,,ns,\n");
 	FS_Log_WriteSensorBatchString("$COL,VBAT,time,voltage\n");
 	FS_Log_WriteSensorBatchString("$UNIT,VBAT,s,volt\n");
 	FS_Log_WriteSensorBatchString("$DATA\n");
@@ -927,6 +980,10 @@ HAL_StatusTypeDef FS_Log_Init(uint32_t temp_folder, uint8_t flags)
 	timeRdI = 0;
 	timeWrI = 0;
 	timeUsed = 0;
+
+	tmrkRdI = 0;
+	tmrkWrI = 0;
+	tmrkUsed = 0;
 
 	rawRdI = 0;
 	rawWrI = 0;
@@ -1086,6 +1143,7 @@ void FS_Log_DeInit(uint32_t temp_folder)
 		FS_Log_WriteEvent("%lu/%lu slots used in $MAG message buffer",  magUsed, MAG_COUNT);
 		FS_Log_WriteEvent("%lu/%lu slots used in $GNSS message buffer", gnssUsed, GNSS_COUNT);
 		FS_Log_WriteEvent("%lu/%lu slots used in $TIME message buffer", timeUsed, TIME_COUNT);
+		FS_Log_WriteEvent("%lu/%lu slots used in $TMRK message buffer", tmrkUsed, TMRK_COUNT);
 		FS_Log_WriteEvent("%lu/%lu slots used in $RAW message buffer",  rawUsed, RAW_COUNT);
 		FS_Log_WriteEvent("%lu/%lu slots used in $IMU message buffer",  imuUsed, IMU_COUNT);
 		FS_Log_WriteEvent("%lu/%lu slots used in $VBAT message buffer", vbatUsed, VBAT_COUNT);
@@ -1290,6 +1348,30 @@ void FS_Log_WriteGNSSTime(const FS_GNSS_Time_t *current)
 	{
 		// Update buffer statistics
 		timeUsed = TIME_COUNT;
+	}
+}
+
+void FS_Log_WriteTimeMark(const FS_TimeMark_Data_t *current)
+{
+	if (logState != LOG_STATE_ACTIVE) return;
+	if (!(enable_flags & FS_LOG_ENABLE_SENSOR)) return;
+
+	if (tmrkWrI < tmrkRdI + TMRK_COUNT)
+	{
+		// Copy to circular buffer
+		FS_TimeMark_Data_t *saved = &tmrkBuf[tmrkWrI % TMRK_COUNT];
+		memcpy(saved, current, sizeof(FS_TimeMark_Data_t));
+
+		// Increment write index
+		++tmrkWrI;
+
+		// Update buffer statistics
+		tmrkUsed = MAX(tmrkUsed, tmrkWrI - tmrkRdI);
+	}
+	else
+	{
+		// Update buffer statistics
+		tmrkUsed = TMRK_COUNT;
 	}
 }
 
