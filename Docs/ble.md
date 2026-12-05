@@ -256,7 +256,7 @@ Timestamp semantics:
                     *   Payload: (None). (Total length: 1 byte)
                 *   `0x10` (`SD_CMD_SET_BLE_DIVIDER`): Set BLE transmission divider for a sensor (runtime override).
                     *   Payload: `[sensor_id (uint8)] [divider_low (uint8)] [divider_high (uint8)]`. (Total length: 4 bytes)
-                    *   `sensor_id`: 0=Baro, 1=Humidity, 2=Accel, 3=Gyro, 4=Mag
+                    *   `sensor_id`: 0=Baro, 1=Humidity, 2=Accel, 3=Gyro, 4=Mag, 5=Attitude
                     *   `divider`: 1-65535 (little-endian uint16_t). Decimation factor: 1=every sample, 2=every 2nd sample, etc.
                     *   Note: Value 0 triggers auto-calculation using current sensor ODR and BLE budget limits. GPS divider is not configurable (use GNSS rate setting instead).
                     *   Changes are temporary until reboot. Use config.txt for persistent settings.
@@ -408,6 +408,21 @@ Timestamp semantics:
                 *   `mz` (int16_t). Z-axis magnetic field in mGauss. (2 bytes)
             *   If `MAG_BLE_BIT_TEMPERATURE` set: `temperature` (int16_t). Temperature in 0.1°C. (2 bytes)
         *   Default Mask: `0xE0` (all fields enabled).
+
+    *   **`SD_ATT_Measurement` (Attitude)**
+        *   UUID: `0000000D-8e22-4541-9d4c-21edae82ed19`
+        *   Properties: **Read, Notify**
+        *   Permissions: Encrypted Read/Write required.
+        *   Usage: Streams the on-device ESKF attitude (the same outputs as the `$ATT` records in SENSOR.CSV, at `Att_Rate` Hz divided by `BLE_Att_Divider`). Updates only in Active Mode with `Enable_Fusion: 1`. A read returns the latest output.
+        *   Max Length: 13 bytes (`SizeSd_Att_Measurement`). Variable length.
+        *   **Data Format (Little Endian):**
+            *   Byte 0: `mask` (uint8). Bitmask indicating which fields are present.
+                *   `0x80` (`ATT_BLE_BIT_TIME`): Timestamp included.
+                *   `0x40` (`ATT_BLE_BIT_QUATERNION`): Quaternion included.
+            *   If `ATT_BLE_BIT_TIME` set: `time` (uint32_t). Sensor time in ms of the IMU sample the attitude belongs to. (4 bytes)
+            *   If `ATT_BLE_BIT_QUATERNION` set: `q_w`, `q_x`, `q_y`, `q_z` (int16_t each). Quaternion component × 10000. (8 bytes)
+        *   **Frame:** body-to-navigation, navigation frame **North-West-Up**, body frame = the IMU axes of `$IMU`. Identity means body x North, y West, z Up. Before the heading is aligned from GNSS (see EVENT.CSV), heading is relative to the attitude at power-on.
+        *   Default Mask: `0xC0` (all fields enabled).
 
 ### 3. Starter_Pistol Service
 

@@ -116,6 +116,7 @@ void SensorData_Handle_SD_ControlPointWrite(
                         case CC_SENSOR_ACCEL: divider = cc->ble_accel_divider.effective; status = CP_STATUS_SUCCESS; break;
                         case CC_SENSOR_GYRO:  divider = cc->ble_gyro_divider.effective;  status = CP_STATUS_SUCCESS; break;
                         case CC_SENSOR_MAG:   divider = cc->ble_mag_divider.effective;   status = CP_STATUS_SUCCESS; break;
+                        case CC_SENSOR_ATT:   divider = cc->ble_att_divider.effective;   status = CP_STATUS_SUCCESS; break;
                         default: status = CP_STATUS_INVALID_PARAMETER; break;
                     }
                     if (status == CP_STATUS_SUCCESS) {

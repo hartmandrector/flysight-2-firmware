@@ -46,6 +46,7 @@ typedef enum
   CUSTOM_STM_SD_ACCEL_MEASUREMENT,
   CUSTOM_STM_SD_GYRO_MEASUREMENT,
   CUSTOM_STM_SD_MAG_MEASUREMENT,
+  CUSTOM_STM_SD_ATT_MEASUREMENT,
   /* Starter_Pistol */
   CUSTOM_STM_SP_CONTROL_POINT,
   CUSTOM_STM_SP_RESULT,
@@ -92,6 +93,10 @@ typedef enum
   CUSTOM_STM_SD_MAG_MEASUREMENT_READ_EVT,
   CUSTOM_STM_SD_MAG_MEASUREMENT_NOTIFY_ENABLED_EVT,
   CUSTOM_STM_SD_MAG_MEASUREMENT_NOTIFY_DISABLED_EVT,
+  /* SD_ATT_Measurement */
+  CUSTOM_STM_SD_ATT_MEASUREMENT_READ_EVT,
+  CUSTOM_STM_SD_ATT_MEASUREMENT_NOTIFY_ENABLED_EVT,
+  CUSTOM_STM_SD_ATT_MEASUREMENT_NOTIFY_DISABLED_EVT,
   /* SP_Control_Point */
   CUSTOM_STM_SP_CONTROL_POINT_WRITE_EVT,
   CUSTOM_STM_SP_CONTROL_POINT_INDICATE_ENABLED_EVT,
@@ -146,6 +151,7 @@ extern uint8_t SizeSd_Hum_Measurement;
 extern uint8_t SizeSd_Accel_Measurement;
 extern uint8_t SizeSd_Gyro_Measurement;
 extern uint8_t SizeSd_Mag_Measurement;
+extern uint8_t SizeSd_Att_Measurement;
 extern uint8_t SizeSp_Control_Point;
 extern uint8_t SizeSp_Result;
 extern uint8_t SizeDs_Mode;

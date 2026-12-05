@@ -329,6 +329,34 @@ Keep: `$MAG` raw logging and `mag_ble`. Raw mag is still useful offline.
   on the host. Compare with the viewer's TypeScript ESKF within a tolerance
   (parity test, like `polar-visualizer/src/tests/eskf-parity.test.ts`).
 
+**Done (pending bench test):**
+- **Core** ([eskf.c](../FlySight/eskf.c)): a port of `propagation.ts` /
+  `update.ts`, plus a gravity tilt update, the delayed-epoch velocity update,
+  levelling and yaw rotation.
+  - Parity with the TypeScript reference: `Tests/test_eskf.c`, max relative
+    error 1e-7 to 1e-5.
+- **Manager** ([attitude.c](../FlySight/attitude.c)): queue-fed sequencer
+  task, modes LEVEL → AHRS → GNSS heading alignment → AIDED (decisions 7–8).
+  - Gravity updates are blocked while GNSS reports acceleration.
+  - GNSS epochs are mapped through the labelled PPS edges
+    (`FS_GNSS_GetPvtEpochTicks`) minus `Fusion_GNSS_Lag`.
+  - The innovation uses the predicted velocity at the epoch, from a 100 Hz
+    history.
+  - The defaults are the viewer's `DEFAULT_FILTER_CONFIG`. No tuning keys
+    yet.
+- **Replay** (`Tests/replay/eskf_replay.c`, real `attitude.c` on recordings,
+  old firmware with the gyro scale corrected):
+  - Two wingsuit flights: body +Y tracks the GNSS course with sd 7.5° and
+    14.2°. MotionFX on the same flights: 10.9° and 22.6°.
+  - Mean NIS 2.2 / 2.7. No resets or rejected updates.
+  - Heading is aligned at exit.
+- **Size:** flash 306.9 KB, RAM (bss) 107.4 KB.
+- **Still to do on the bench:**
+  - CPU (`maximum task time` in EVENT.CSV)
+  - IMU queue overflows at the configured ODR
+  - VR check of AHRS mode
+  - GNSS lag value
+
 ### 4.3 Output format
 
 **SENSOR.CSV**: a new record, written at the configured attitude rate:
@@ -359,6 +387,18 @@ its own divider.
 
 **Do not change:** the other sensor characteristics, the masks, dividers, or
 the budgeting algorithm.
+
+**Done (pending bench test):**
+- `$ATT` as above, plus `SD_ATT_Measurement`:
+  - UUID `0000000D-8e22-4541-9d4c-21edae82ed19`
+  - 13 bytes: mask + time + quaternion int16 × 10000
+  - divider sensor id 5, `BLE_Att_Divider`
+- Added to the budget as a sixth entry at `Att_Rate` Hz, in both
+  `current_config.c` and `calc_ble_dividers.py`.
+- GATT: 74 attributes, value array 1425 bytes.
+- **Budget review needed:** with GNSS at 20 Hz (880 B/s), auto-scaling gives
+  all auto sensors one shared divider, so attitude drops to about 4 Hz.
+  For VR, set `BLE_Att_Divider: 1`.
 
 ### 4.4 Consumers to update after Phase 4
 

@@ -29,6 +29,7 @@
 #include "accel_ble.h"
 #include "gyro_ble.h"
 #include "mag_ble.h"
+#include "att_ble.h"
 #include "sensor_odr.h"
 
 /* ── BLE packet sizes (bytes) ──────────────────────────────────────────── */
@@ -40,6 +41,7 @@
 #define CC_ACCEL_PACKET_SIZE  19u
 #define CC_GYRO_PACKET_SIZE   19u
 #define CC_MAG_PACKET_SIZE    13u
+#define CC_ATT_PACKET_SIZE    13u
 
 /* Conservative estimate for one ActiveLook pageClearAndDisplay packet:
  * 4-byte framing header + page ID + heading string + up to 4 data strings
@@ -52,6 +54,11 @@
 /* ── Module state ───────────────────────────────────────────────────────── */
 
 static CC_RuntimeConfig_t cc_runtime;
+
+/* Attitude has a rate in Hz, not an ODR index: one-entry "table" */
+static uint16_t cc_att_rate_table[1];
+
+#define CC_NUM_SENSORS 6
 
 /* ── Internal helpers ───────────────────────────────────────────────────── */
 
@@ -102,7 +109,9 @@ void CC_RecomputeBudget(void)
         bool            is_manual;        /* req_div != 0 */
     } sensor_t;
 
-    sensor_t s[5] = {
+    cc_att_rate_table[0] = cc_runtime.att_rate_hz;
+
+    sensor_t s[CC_NUM_SENSORS] = {
         { cc_runtime.enable_baro,
           cc_runtime.ble_baro_divider.requested,  &cc_runtime.ble_baro_divider,
           (uint8_t)cc_runtime.baro_odr.effective,
@@ -127,10 +136,15 @@ void CC_RecomputeBudget(void)
           cc_runtime.ble_mag_divider.requested,   &cc_runtime.ble_mag_divider,
           (uint8_t)cc_runtime.mag_odr.effective,
           mag_odr_table,   MAG_ODR_TABLE_SIZE,   CC_MAG_PACKET_SIZE,   0, false },
+
+        { cc_runtime.enable_att,
+          cc_runtime.ble_att_divider.requested,   &cc_runtime.ble_att_divider,
+          0,
+          cc_att_rate_table, 1,                  CC_ATT_PACKET_SIZE,   0, false },
     };
 
     /* ── Pass 1: resolve HW rates ─────────────────────────────────────── */
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < CC_NUM_SENSORS; i++)
     {
         if (!s[i].enabled) continue;
         s[i].hw_hz     = ODR_TO_HZ(s[i].odr_table, s[i].odr_table_len, s[i].odr_idx);
@@ -149,7 +163,7 @@ void CC_RecomputeBudget(void)
 
     /* ── Step 3: Manual sensor bandwidth ─────────────────────────────── */
     uint32_t manual_bw = 0;
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < CC_NUM_SENSORS; i++)
     {
         if (!s[i].enabled || !s[i].is_manual || s[i].hw_hz == 0) continue;
         manual_bw += (uint32_t)(s[i].hw_hz / s[i].req_div) * s[i].pkt_size;
@@ -162,7 +176,7 @@ void CC_RecomputeBudget(void)
 
     /* ── Step 5: Auto sensor full-ODR bandwidth ───────────────────────── */
     uint32_t auto_full_bw = 0;
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < CC_NUM_SENSORS; i++)
     {
         if (!s[i].enabled || s[i].is_manual || s[i].hw_hz == 0) continue;
         auto_full_bw += (uint32_t)s[i].hw_hz * s[i].pkt_size;
@@ -171,7 +185,7 @@ void CC_RecomputeBudget(void)
     /* ── Steps 6-8: Assign effective dividers ─────────────────────────── */
     cc_runtime.warning_flags &= ~CC_WARN_DIVIDER_AT_MIN_RATE;
 
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < CC_NUM_SENSORS; i++)
     {
         if (!s[i].enabled || s[i].hw_hz == 0) continue;
 
@@ -214,7 +228,7 @@ void CC_RecomputeBudget(void)
 
     /* ── Step 9-10: Summary stats and warnings ───────────────────────── */
     uint32_t sensor_bw = 0;
-    for (int i = 0; i < 5; i++)
+    for (int i = 0; i < CC_NUM_SENSORS; i++)
     {
         if (!s[i].enabled || s[i].hw_hz == 0) continue;
         uint16_t eff = s[i].div_field->effective;
@@ -286,6 +300,10 @@ void CC_Init(const FS_Config_Data_t *file_config)
     cc_set_field(&cc_runtime.ble_mag_divider,
                  file_config->ble_mag_divider, file_config->ble_mag_divider,
                  CC_SRC_FILE, CC_PERSIST_ON_REQUEST);
+    cc_set_field(&cc_runtime.ble_att_divider,
+                 file_config->ble_att_divider, file_config->ble_att_divider,
+                 CC_SRC_FILE, CC_PERSIST_ON_REQUEST);
+    cc_runtime.att_rate_hz = file_config->att_rate;
 
     /* ActiveLook — al_rate is uint32_t in file config; clamp to uint16_t */
     uint16_t al_rate = (file_config->al_rate > 0xFFFFu)
@@ -302,6 +320,7 @@ void CC_Init(const FS_Config_Data_t *file_config)
     cc_runtime.enable_hum  = (file_config->enable_hum  != 0);
     cc_runtime.enable_imu  = (file_config->enable_imu  != 0);
     cc_runtime.enable_mag  = (file_config->enable_mag  != 0);
+    cc_runtime.enable_att  = (file_config->enable_fusion != 0) && (file_config->enable_imu != 0);
 
     cc_runtime.revision = 0;
 
@@ -395,6 +414,7 @@ bool CC_SetBleDivider(uint8_t sensor_id, uint16_t divider, CC_Source_t source)
         case CC_SENSOR_ACCEL: field = &cc_runtime.ble_accel_divider; break;
         case CC_SENSOR_GYRO:  field = &cc_runtime.ble_gyro_divider;  break;
         case CC_SENSOR_MAG:   field = &cc_runtime.ble_mag_divider;   break;
+        case CC_SENSOR_ATT:   field = &cc_runtime.ble_att_divider;   break;
         default: return false;
     }
     field->requested = divider;
@@ -436,4 +456,5 @@ static void CC_ApplyBleDividers(void)
     ACCEL_BLE_SetDivider(cc_runtime.ble_accel_divider.effective);
     GYRO_BLE_SetDivider(cc_runtime.ble_gyro_divider.effective);
     MAG_BLE_SetDivider(cc_runtime.ble_mag_divider.effective);
+    ATT_BLE_SetDivider(cc_runtime.ble_att_divider.effective);
 }

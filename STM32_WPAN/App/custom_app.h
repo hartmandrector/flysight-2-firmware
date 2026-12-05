@@ -36,6 +36,7 @@ extern "C" {
 #include "imu.h"
 #include "mag.h"
 #include "hum.h"
+#include "attitude.h"
 /* USER CODE END Includes */
 
 /* Exported types ------------------------------------------------------------*/
@@ -107,6 +108,7 @@ void Custom_ACCEL_Update(const FS_IMU_Data_t *current);
 void Custom_GYRO_Update(const FS_IMU_Data_t *current);
 
 void Custom_MAG_Update(const FS_Mag_Data_t *current);
+void Custom_ATT_Update(const FS_Attitude_Data_t *current);
 /* USER CODE END EF */
 
 #ifdef __cplusplus

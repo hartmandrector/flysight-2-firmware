@@ -173,6 +173,7 @@ BLE_Hum_Divider:   0 ; Auto-calculate (recommended)
 BLE_Accel_Divider: 0 ; Auto-calculate (recommended)
 BLE_Gyro_Divider:  0 ; Auto-calculate (recommended)
 BLE_Mag_Divider:   0 ; Auto-calculate (recommended)
+BLE_Att_Divider:   0 ; Auto-calculate (recommended)
 
 ; Sensor Fusion (ESKF)
 ;
@@ -180,4 +181,13 @@ BLE_Mag_Divider:   0 ; Auto-calculate (recommended)
 ;   0 = Disabled
 ;   1 = Enabled (default)
 ;
+; Att_Rate: $ATT / Bluetooth attitude output rate in Hz (1-200).
+;   Each output is the filter state at a real IMU sample, so
+;   output spacing varies by up to one IMU sample period.
+;
+; Fusion_GNSS_Lag: GNSS velocity latency in ms (0-500). Velocity
+;   measurements are applied this much before their epoch.
+;
 Enable_Fusion:     1 ; 0 = off, 1 = on
+Att_Rate:         60 ; Hz
+Fusion_GNSS_Lag:   0 ; ms

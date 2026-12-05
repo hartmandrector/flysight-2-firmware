@@ -39,6 +39,7 @@ typedef struct{
   uint16_t  CustomSd_Accel_MeasurementHdle;                  /**< SD_ACCEL_Measurement handle */
   uint16_t  CustomSd_Gyro_MeasurementHdle;                   /**< SD_GYRO_Measurement handle */
   uint16_t  CustomSd_Mag_MeasurementHdle;                   /**< SD_MAG_Measurement handle */
+  uint16_t  CustomSd_Att_MeasurementHdle;                   /**< SD_ATT_Measurement handle */
   uint16_t  CustomStarter_PistolHdle;                    /**< Starter_Pistol handle */
   uint16_t  CustomSp_Control_PointHdle;                  /**< SP_Control_Point handle */
   uint16_t  CustomSp_ResultHdle;                  /**< SP_Result handle */
@@ -89,6 +90,7 @@ uint8_t SizeSd_Hum_Measurement = 12;
 uint8_t SizeSd_Accel_Measurement = 20;
 uint8_t SizeSd_Gyro_Measurement = 20;
 uint8_t SizeSd_Mag_Measurement = 14;
+uint8_t SizeSd_Att_Measurement = 13;
 uint8_t SizeSp_Control_Point = 20;
 uint8_t SizeSp_Result = 9;
 uint8_t SizeDs_Mode = 1;
@@ -174,6 +176,7 @@ do {\
 #define COPY_SD_ACCEL_MEASUREMENT_UUID(uuid_struct)   COPY_UUID_128(uuid_struct,0x00,0x00,0x00,0x09,0x8e,0x22,0x45,0x41,0x9d,0x4c,0x21,0xed,0xae,0x82,0xed,0x19)
 #define COPY_SD_GYRO_MEASUREMENT_UUID(uuid_struct)    COPY_UUID_128(uuid_struct,0x00,0x00,0x00,0x0A,0x8e,0x22,0x45,0x41,0x9d,0x4c,0x21,0xed,0xae,0x82,0xed,0x19)
 #define COPY_SD_MAG_MEASUREMENT_UUID(uuid_struct)     COPY_UUID_128(uuid_struct,0x00,0x00,0x00,0x0B,0x8e,0x22,0x45,0x41,0x9d,0x4c,0x21,0xed,0xae,0x82,0xed,0x19)
+#define COPY_SD_ATT_MEASUREMENT_UUID(uuid_struct)     COPY_UUID_128(uuid_struct,0x00,0x00,0x00,0x0D,0x8e,0x22,0x45,0x41,0x9d,0x4c,0x21,0xed,0xae,0x82,0xed,0x19)
 
 /* USER CODE BEGIN PF */
 
@@ -564,6 +567,50 @@ static SVCCTL_EvtAckStatus_t Custom_STM_Event_Handler(void *Event)
             }
           }  /* if (attribute_modified->Attr_Handle == (CustomContext.CustomSd_Mag_MeasurementHdle + CHARACTERISTIC_DESCRIPTOR_ATTRIBUTE_OFFSET))*/
 
+          else if (attribute_modified->Attr_Handle == (CustomContext.CustomSd_Att_MeasurementHdle + CHARACTERISTIC_DESCRIPTOR_ATTRIBUTE_OFFSET))
+          {
+            return_value = SVCCTL_EvtAckFlowEnable;
+            /* USER CODE BEGIN CUSTOM_STM_Service_2_Char_7 */
+
+            /* USER CODE END CUSTOM_STM_Service_2_Char_7 */
+            switch (attribute_modified->Attr_Data[0])
+            {
+              /* USER CODE BEGIN CUSTOM_STM_Service_2_Char_7_attribute_modified */
+
+              /* USER CODE END CUSTOM_STM_Service_2_Char_7_attribute_modified */
+
+              /* Disabled Notification management */
+              case (!(COMSVC_Notification)):
+                /* USER CODE BEGIN CUSTOM_STM_Service_2_Char_7_Disabled_BEGIN */
+
+                /* USER CODE END CUSTOM_STM_Service_2_Char_7_Disabled_BEGIN */
+                Notification.Custom_Evt_Opcode = CUSTOM_STM_SD_ATT_MEASUREMENT_NOTIFY_DISABLED_EVT;
+                Custom_STM_App_Notification(&Notification);
+                /* USER CODE BEGIN CUSTOM_STM_Service_2_Char_7_Disabled_END */
+
+                /* USER CODE END CUSTOM_STM_Service_2_Char_7_Disabled_END */
+                break;
+
+              /* Enabled Notification management */
+              case COMSVC_Notification:
+                /* USER CODE BEGIN CUSTOM_STM_Service_2_Char_7_COMSVC_Notification_BEGIN */
+
+                /* USER CODE END CUSTOM_STM_Service_2_Char_7_COMSVC_Notification_BEGIN */
+                Notification.Custom_Evt_Opcode = CUSTOM_STM_SD_ATT_MEASUREMENT_NOTIFY_ENABLED_EVT;
+                Custom_STM_App_Notification(&Notification);
+                /* USER CODE BEGIN CUSTOM_STM_Service_2_Char_7_COMSVC_Notification_END */
+
+                /* USER CODE END CUSTOM_STM_Service_2_Char_7_COMSVC_Notification_END */
+                break;
+
+              default:
+              /* USER CODE BEGIN CUSTOM_STM_Service_2_Char_7_default */
+
+              /* USER CODE END CUSTOM_STM_Service_2_Char_7_default */
+              break;
+            }
+          }  /* if (attribute_modified->Attr_Handle == (CustomContext.CustomSd_Att_MeasurementHdle + CHARACTERISTIC_DESCRIPTOR_ATTRIBUTE_OFFSET))*/
+
           else if (attribute_modified->Attr_Handle == (CustomContext.CustomSp_Control_PointHdle + CHARACTERISTIC_DESCRIPTOR_ATTRIBUTE_OFFSET))
           {
             return_value = SVCCTL_EvtAckFlowEnable;
@@ -910,6 +957,18 @@ static SVCCTL_EvtAckStatus_t Custom_STM_Event_Handler(void *Event)
 
             /*USER CODE END CUSTOM_STM_Service_2_Char_6_ACI_GATT_READ_PERMIT_REQ_VSEVT_CODE_2*/
           } /* if (read_req->Attribute_Handle == (CustomContext.CustomSd_Mag_MeasurementHdle + CHARACTERISTIC_VALUE_ATTRIBUTE_OFFSET))*/
+          else if (read_req->Attribute_Handle == (CustomContext.CustomSd_Att_MeasurementHdle + CHARACTERISTIC_VALUE_ATTRIBUTE_OFFSET))
+          {
+            return_value = SVCCTL_EvtAckFlowEnable;
+            /*USER CODE BEGIN CUSTOM_STM_Service_2_Char_7_ACI_GATT_READ_PERMIT_REQ_VSEVT_CODE_1 */
+            Notification.Custom_Evt_Opcode = CUSTOM_STM_SD_ATT_MEASUREMENT_READ_EVT;
+            Custom_STM_App_Notification(&Notification);
+            /*USER CODE END CUSTOM_STM_Service_2_Char_7_ACI_GATT_READ_PERMIT_REQ_VSEVT_CODE_1*/
+            aci_gatt_allow_read(read_req->Connection_Handle);
+            /*USER CODE BEGIN CUSTOM_STM_Service_2_Char_7_ACI_GATT_READ_PERMIT_REQ_VSEVT_CODE_2 */
+
+            /*USER CODE END CUSTOM_STM_Service_2_Char_7_ACI_GATT_READ_PERMIT_REQ_VSEVT_CODE_2*/
+          } /* if (read_req->Attribute_Handle == (CustomContext.CustomSd_Att_MeasurementHdle + CHARACTERISTIC_VALUE_ATTRIBUTE_OFFSET))*/
           else if (read_req->Attribute_Handle == (CustomContext.CustomSp_ResultHdle + CHARACTERISTIC_VALUE_ATTRIBUTE_OFFSET))
           {
             return_value = SVCCTL_EvtAckFlowEnable;
@@ -1138,12 +1197,14 @@ void SVCCTL_InitCustomSvc(void)
    *                                1 for SD_ACCEL_Measurement configuration descriptor +
    *                                1 for SD_GYRO_Measurement configuration descriptor +
    *                                1 for SD_MAG_Measurement configuration descriptor +
-   *                              = 22
+   *                                2 for SD_ATT_Measurement +
+   *                                1 for SD_ATT_Measurement configuration descriptor +
+   *                              = 25
    *
    * This value doesn't take into account number of descriptors manually added
    * In case of descriptors added, please update the max_attr_record value accordingly in the next SVCCTL_InitService User Section
    */
-  max_attr_record = 22;
+  max_attr_record = 25;
 
   /* USER CODE BEGIN SVCCTL_InitService */
   /* max_attr_record to be updated if descriptors have been added */
@@ -1352,6 +1413,33 @@ void SVCCTL_InitCustomSvc(void)
   /* Place holder for Characteristic Descriptors */
 
   /* USER CODE END SVCCTL_Init_Service2_Char6 */
+
+  /**
+   *  SD_ATT_Measurement
+   */
+  COPY_SD_ATT_MEASUREMENT_UUID(uuid.Char_UUID_128);
+  ret = aci_gatt_add_char(CustomContext.CustomSensor_DataHdle,
+                          UUID_TYPE_128, &uuid,
+                          SizeSd_Att_Measurement,
+                          CHAR_PROP_READ | CHAR_PROP_NOTIFY,
+                          ATTR_PERMISSION_ENCRY_READ | ATTR_PERMISSION_ENCRY_WRITE,
+                          GATT_NOTIFY_READ_REQ_AND_WAIT_FOR_APPL_RESP,
+                          0x10,
+                          CHAR_VALUE_LEN_VARIABLE,
+                          &(CustomContext.CustomSd_Att_MeasurementHdle));
+  if (ret != BLE_STATUS_SUCCESS)
+  {
+    APP_DBG_MSG("  Fail   : aci_gatt_add_char command   : SD_ATT_MEASUREMENT, error code: 0x%x \n\r", ret);
+  }
+  else
+  {
+    APP_DBG_MSG("  Success: aci_gatt_add_char command   : SD_ATT_MEASUREMENT \n\r");
+  }
+
+  /* USER CODE BEGIN SVCCTL_Init_Service2_Char7 */
+  /* Place holder for Characteristic Descriptors */
+
+  /* USER CODE END SVCCTL_Init_Service2_Char7 */
 
   /**
    *          Starter_Pistol
@@ -1780,6 +1868,25 @@ tBleStatus Custom_STM_App_Update_Char(Custom_STM_Char_Opcode_t CharOpcode, uint8
       else
       {
         APP_DBG_MSG("  Success: aci_gatt_update_char_value SD_MAG_MEASUREMENT command\n\r");
+      }
+      /* USER CODE BEGIN CUSTOM_STM_App_Update_Service_2_Char_5*/
+
+      /* USER CODE END CUSTOM_STM_App_Update_Service_2_Char_5*/
+      break;
+
+    case CUSTOM_STM_SD_ATT_MEASUREMENT:
+      ret = aci_gatt_update_char_value(CustomContext.CustomSensor_DataHdle,
+                                       CustomContext.CustomSd_Att_MeasurementHdle,
+                                       0, /* charValOffset */
+                                       SizeSd_Att_Measurement, /* charValueLen */
+                                       (uint8_t *)  pPayload);
+      if (ret != BLE_STATUS_SUCCESS)
+      {
+        APP_DBG_MSG("  Fail   : aci_gatt_update_char_value SD_ATT_MEASUREMENT command, result : 0x%x \n\r", ret);
+      }
+      else
+      {
+        APP_DBG_MSG("  Success: aci_gatt_update_char_value SD_ATT_MEASUREMENT command\n\r");
       }
       /* USER CODE BEGIN CUSTOM_STM_App_Update_Service_2_Char_5*/
 

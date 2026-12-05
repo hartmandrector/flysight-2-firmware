@@ -22,6 +22,7 @@ HUM_PACKET_SIZE = 9
 ACCEL_PACKET_SIZE = 19
 GYRO_PACKET_SIZE = 19  # mask + time + gyro + temperature (default mask 0xE0)
 MAG_PACKET_SIZE = 13
+ATT_PACKET_SIZE = 13   # mask + time + quaternion (int16 x4)
 
 # ODR mappings
 BARO_ODR_MAP = {0: 0.0, 1: 1.0, 2: 10.0, 3: 25.0, 4: 50.0, 5: 75.0, 6: 100.0, 7: 200.0}
@@ -37,8 +38,14 @@ def odr_to_hz(odr_idx, sensor_type):
         return HUM_ODR_MAP.get(odr_idx, 1.0)
     elif sensor_type == 'mag':
         return MAG_ODR_MAP.get(odr_idx, 10.0)
+    elif sensor_type == 'att':
+        return float(odr_idx)  # Att_Rate is already in Hz (0 when Enable_Fusion=0)
     else:  # accel, gyro
         return IMU_ODR_MAP.get(odr_idx, 12.5)
+
+def att_hz(config):
+    """Attitude output rate in Hz (Att_Rate), 0 when Enable_Fusion=0"""
+    return config['att_rate'] if config['enable_fusion'] else 0
 
 def calculate_max_divider(hw_rate_hz):
     """Calculate maximum divider to maintain minimum rate (0.5 Hz)"""
@@ -63,6 +70,7 @@ def auto_calculate_dividers(config):
         ('accel', config['accel_odr'], config['ble_accel_divider'], ACCEL_PACKET_SIZE),
         ('gyro', config['gyro_odr'], config['ble_gyro_divider'], GYRO_PACKET_SIZE),
         ('mag', config['mag_odr'], config['ble_mag_divider'], MAG_PACKET_SIZE),
+        ('att', att_hz(config), config['ble_att_divider'], ATT_PACKET_SIZE),
     ]
     
     for sensor_type, odr_idx, divider, packet_size in sensors:
@@ -99,6 +107,8 @@ def auto_calculate_dividers(config):
                 config['ble_gyro_divider'] = 1
             elif sensor_type == 'mag':
                 config['ble_mag_divider'] = 1
+            elif sensor_type == 'att':
+                config['ble_att_divider'] = 1
     else:
         # Scaling required - calculate scale factor
         scale_factor = auto_bandwidth / remaining_budget
@@ -122,6 +132,8 @@ def auto_calculate_dividers(config):
                 config['ble_gyro_divider'] = scaled_divider
             elif sensor_type == 'mag':
                 config['ble_mag_divider'] = scaled_divider
+            elif sensor_type == 'att':
+                config['ble_att_divider'] = scaled_divider
 
 def calculate_bandwidth(config):
     """Calculate total bandwidth and per-sensor breakdown"""
@@ -134,6 +146,7 @@ def calculate_bandwidth(config):
     accel_div = config['ble_accel_divider'] if config['ble_accel_divider'] > 0 else 1
     gyro_div = config['ble_gyro_divider'] if config['ble_gyro_divider'] > 0 else 1
     mag_div = config['ble_mag_divider'] if config['ble_mag_divider'] > 0 else 1
+    att_div = config['ble_att_divider'] if config['ble_att_divider'] > 0 else 1
     
     baro_rate = odr_to_hz(config['baro_odr'], 'baro') / baro_div
     baro_bw = baro_rate * BARO_PACKET_SIZE
@@ -150,7 +163,10 @@ def calculate_bandwidth(config):
     mag_rate = odr_to_hz(config['mag_odr'], 'mag') / mag_div
     mag_bw = mag_rate * MAG_PACKET_SIZE
     
-    total = gps_bw + baro_bw + hum_bw + accel_bw + gyro_bw + mag_bw
+    att_rate = att_hz(config) / att_div
+    att_bw = att_rate * ATT_PACKET_SIZE
+    
+    total = gps_bw + baro_bw + hum_bw + accel_bw + gyro_bw + mag_bw + att_bw
     
     return {
         'gps': (gps_rate, gps_bw),
@@ -159,6 +175,7 @@ def calculate_bandwidth(config):
         'accel': (accel_rate, accel_bw),
         'gyro': (gyro_rate, gyro_bw),
         'mag': (mag_rate, mag_bw),
+        'att': (att_rate, att_bw),
         'total': total
     }
 
@@ -181,13 +198,14 @@ def print_config(config, title):
     print(f"  Accel:       {odr_to_hz(config['accel_odr'], 'accel'):.1f} Hz (ODR={config['accel_odr']})")
     print(f"  Gyro:        {odr_to_hz(config['gyro_odr'], 'gyro'):.1f} Hz (ODR={config['gyro_odr']})")
     print(f"  Mag:         {odr_to_hz(config['mag_odr'], 'mag'):.1f} Hz (ODR={config['mag_odr']})")
+    print(f"  Attitude:    {att_hz(config):.1f} Hz (Att_Rate={config['att_rate']}, Enable_Fusion={config['enable_fusion']})")
 
 def print_dividers(config, input_dividers):
     """Print input and calculated dividers"""
     print("\nInput Dividers:")
     for name, key in [('Baro', 'ble_baro_divider'), ('Humidity', 'ble_hum_divider'), 
                        ('Accel', 'ble_accel_divider'), ('Gyro', 'ble_gyro_divider'), 
-                       ('Mag', 'ble_mag_divider')]:
+                       ('Mag', 'ble_mag_divider'), ('Attitude', 'ble_att_divider')]:
         div = input_dividers[key]
         mode = "(AUTO)" if div == 0 else "(MANUAL)"
         print(f"  {name:12} {div} {mode}")
@@ -200,6 +218,7 @@ def print_dividers(config, input_dividers):
     print(f"  Accel:       {config['ble_accel_divider']}")
     print(f"  Gyro:        {config['ble_gyro_divider']}")
     print(f"  Mag:         {config['ble_mag_divider']}")
+    print(f"  Attitude:    {config['ble_att_divider']}")
 
 def print_rates_and_bandwidth(bw_info):
     """Print BLE rates and bandwidth usage"""
@@ -212,12 +231,13 @@ def print_rates_and_bandwidth(bw_info):
     print(f"  Accel:       {bw_info['accel'][0]:.2f} Hz ({ACCEL_PACKET_SIZE} bytes/packet)")
     print(f"  Gyro:        {bw_info['gyro'][0]:.2f} Hz ({GYRO_PACKET_SIZE} bytes/packet)")
     print(f"  Mag:         {bw_info['mag'][0]:.2f} Hz ({MAG_PACKET_SIZE} bytes/packet)")
+    print(f"  Attitude:    {bw_info['att'][0]:.2f} Hz ({ATT_PACKET_SIZE} bytes/packet)")
     
     print("\n" + "=" * 63)
     print(f"{'BANDWIDTH USAGE':^63}")
     print("=" * 63)
     for name, key in [('GPS', 'gps'), ('Baro', 'baro'), ('Humidity', 'hum'), 
-                       ('Accel', 'accel'), ('Gyro', 'gyro'), ('Mag', 'mag')]:
+                       ('Accel', 'accel'), ('Gyro', 'gyro'), ('Mag', 'mag'), ('Attitude', 'att')]:
         bw = bw_info[key][1]
         pct = (bw / BLE_BANDWIDTH_LIMIT) * 100
         print(f"  {name:12} {bw:.1f} bytes/sec ({pct:.1f}%)")
@@ -258,6 +278,9 @@ def parse_config_file(filepath):
         'ble_accel_divider': 0,     # Default auto
         'ble_gyro_divider': 0,      # Default auto
         'ble_mag_divider': 0,       # Default auto
+        'enable_fusion': 1,         # Default on
+        'att_rate': 60,             # Default 60 Hz
+        'ble_att_divider': 0,       # Default auto
     }
     
     # Mapping from config file keys to our internal keys
@@ -273,6 +296,9 @@ def parse_config_file(filepath):
         'BLE_Accel_Divider': 'ble_accel_divider',
         'BLE_Gyro_Divider': 'ble_gyro_divider',
         'BLE_Mag_Divider': 'ble_mag_divider',
+        'Enable_Fusion': 'enable_fusion',
+        'Att_Rate': 'att_rate',
+        'BLE_Att_Divider': 'ble_att_divider',
     }
     
     try:
@@ -347,6 +373,12 @@ Examples:
                         help='Gyro divider: 0=auto, >0=manual (default: 0)')
     parser.add_argument('--mag-div', type=int, default=0, 
                         help='Mag divider: 0=auto, >0=manual (default: 0)')
+    parser.add_argument('--fusion', type=int, default=1,
+                        help='Enable_Fusion: 0=off, 1=on (default: 1)')
+    parser.add_argument('--att-rate', type=int, default=60,
+                        help='Att_Rate: attitude output rate in Hz (default: 60)')
+    parser.add_argument('--att-div', type=int, default=0,
+                        help='Attitude divider: 0=auto, >0=manual (default: 0)')
     
     args = parser.parse_args()
     
@@ -367,6 +399,9 @@ Examples:
             'ble_accel_divider': args.accel_div,
             'ble_gyro_divider': args.gyro_div,
             'ble_mag_divider': args.mag_div,
+            'enable_fusion': args.fusion,
+            'att_rate': args.att_rate,
+            'ble_att_divider': args.att_div,
         }
     
     # Save input dividers for display
@@ -376,6 +411,7 @@ Examples:
         'ble_accel_divider': config['ble_accel_divider'],
         'ble_gyro_divider': config['ble_gyro_divider'],
         'ble_mag_divider': config['ble_mag_divider'],
+        'ble_att_divider': config['ble_att_divider'],
     }
     
     # Print input configuration

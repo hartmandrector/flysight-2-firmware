@@ -47,6 +47,7 @@
 #include "gyro_ble.h"
 #include "mag_ble.h"
 #include "attitude.h"
+#include "att_ble.h"
 
 #define LED_BLINK_MSEC      900
 #define LED_BLINK_TICKS     (LED_BLINK_MSEC*1000/CFG_TS_TICK_VAL)
@@ -105,6 +106,7 @@ void FS_ActiveControl_Init(void)
 	ACCEL_BLE_Init();
 	GYRO_BLE_Init();
 	MAG_BLE_Init();
+	ATT_BLE_Init();
 }
 
 void FS_ActiveControl_StartFusion(void)
@@ -294,6 +296,9 @@ void FS_Attitude_DataReady_Callback(const FS_Attitude_Data_t *att)
 		// Save to log file
 		FS_Log_WriteAttitude(att);
 	}
+
+	// Update BLE characteristic
+	Custom_ATT_Update(att);
 }
 
 void FS_VBAT_ValueReady_Callback(void)

@@ -96,6 +96,10 @@ typedef struct {
     CC_U16Field_t ble_accel_divider;
     CC_U16Field_t ble_gyro_divider;
     CC_U16Field_t ble_mag_divider;
+    CC_U16Field_t ble_att_divider;
+
+    /* Attitude ($ATT / BLE) output rate in Hz, from Att_Rate */
+    uint16_t att_rate_hz;
 
     /* ActiveLook */
     CC_U16Field_t al_rate_ms;    /* Display refresh interval in ms (min 100) */
@@ -113,6 +117,7 @@ typedef struct {
     bool enable_hum;
     bool enable_imu;
     bool enable_mag;
+    bool enable_att;             /* Enable_Fusion and the IMU are on */
 
     /* Validation warnings (bitmask; cleared on each CC_RecomputeBudget call) */
     uint32_t warning_flags;
@@ -125,6 +130,7 @@ typedef struct {
 #define CC_SENSOR_ACCEL  2u
 #define CC_SENSOR_GYRO   3u
 #define CC_SENSOR_MAG    4u
+#define CC_SENSOR_ATT    5u
 
 /* ── API ────────────────────────────────────────────────────────────────── */
 
