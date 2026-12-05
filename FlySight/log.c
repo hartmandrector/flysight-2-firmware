@@ -809,6 +809,10 @@ static void FS_Log_WriteCommonSensorHeader(void)
 static void FS_Log_WriteSensorHeader(void)
 {
 	FS_Log_WriteCommonSensorHeader();
+
+	// Gyro uses LSM6DSO datasheet sensitivity; older files read 1/1.1469 low
+	FS_Log_WriteSensorBatchString("$VAR,GYRO_SCALE_FIX,1\n");
+
 	FS_Log_WriteSensorBatchString("$COL,BARO,time,pressure,temperature\n");
 	FS_Log_WriteSensorBatchString("$UNIT,BARO,s,Pa,deg C\n");
 	FS_Log_WriteSensorBatchString("$COL,HUM,time,humidity,temperature\n");

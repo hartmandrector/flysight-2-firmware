@@ -123,19 +123,19 @@ against the datasheet when making the fix: 0.122 / 0.244 / 0.488 mg/LSB.
 Upstream has the identical code, so this affects **all FlySight 2 gyro data**,
 not just the "new firmware".
 
-Fix:
-- Use the datasheet sensitivity directly:
-  `gyroFactor_num/den` such that `mdps = raw × 875 / 100` (250 dps), etc.
-- Keep the `wx/wy/wz` units (deg/s × 1000). No format change.
-- Consider the same table approach for accel so both are explicit.
+Fix (**done**):
+- `gyroFactor = sensitivity × 32768` (286720 / 573440 / 1146880 / 2293760);
+  these are exact integers, and the formula is unchanged.
+- The `wx/wy/wz` units stay deg/s × 1000. No format change.
+- Accel is unchanged: its 0.061 mg/LSB is just a rounded 2 g / 32768.
 
 **Consumer impact:** Polar and `sensor_fusion_viewer` currently apply
 `gyroScale = 1.14` automatically **when device quaternions are present**
 (`DEVICE_QUAT_GYRO_SCALE`, `NEW_FIRMWARE_GYRO_SCALE`). After the fix, that
 heuristic double-scales. Phase 4 also removes the quaternion from `$IMU`, which
-changes the heuristic again. Firmware must announce the fix explicitly:
-- add a header line (`$VAR,GYRO_SCALE,1` or a firmware version check)
-- consumers apply 1.1469 only when it is absent
+changes the heuristic again. Firmware announces the fix explicitly:
+- SENSOR.CSV header line `$VAR,GYRO_SCALE_FIX,1`
+- consumers apply 1.1469 only when that line is absent
 - use 1.1469 (theory) instead of 1.14 (fit) for legacy files
 
 ### 2.2 Time sync — [TIME-SYNC.md](TIME-SYNC.md)

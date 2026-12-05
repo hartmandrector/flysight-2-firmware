@@ -353,12 +353,15 @@ HAL_StatusTypeDef FS_IMU_Start(void)
 	case ACCEL_FS_16: accelFactor = 16 * 100000; break;
 	}
 
+	// LSM6DSO datasheet sensitivities (4.375/8.75/17.5/35/70 mdps/LSB) are
+	// ~14.7% larger than FS/32768, so scale by sensitivity * 32768 rather
+	// than by the nominal full scale.
 	switch (config->gyro_fs)
 	{
-	case GYRO_FS_250:  gyroFactor = 250 * 1000; break;
-	case GYRO_FS_500:  gyroFactor = 500 * 1000; break;
-	case GYRO_FS_1000: gyroFactor = 1000 * 1000; break;
-	case GYRO_FS_2000: gyroFactor = 2000 * 1000; break;
+	case GYRO_FS_250:  gyroFactor = 286720;  break;	//  8.75 mdps/LSB
+	case GYRO_FS_500:  gyroFactor = 573440;  break;	// 17.5  mdps/LSB
+	case GYRO_FS_1000: gyroFactor = 1146880; break;	// 35    mdps/LSB
+	case GYRO_FS_2000: gyroFactor = 2293760; break;	// 70    mdps/LSB
 	}
 
 	imuState = IMU_STATE_ACTIVE;
