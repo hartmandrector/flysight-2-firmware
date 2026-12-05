@@ -298,6 +298,17 @@ upstream/develop ──merge──► developfusion ──(fixes §2)──► d
 
 Keep: `$MAG` raw logging and `mag_ble`. Raw mag is still useful offline.
 
+**Done on `developESKF`:**
+- Everything above is removed. MotionMC was only empty folders.
+- Also removed:
+  - the `Fusion_*` CONFIG.TXT keys (`Enable_Fusion` now switches the ESKF)
+  - BLE commands 0x20/0x21/0x22/0x34 (now "not supported")
+  - `Scripts/analyze_sensor.py`
+  - the FUSION_* docs
+- Gyro BLE packet: max 20 bytes, default mask `0xE0`, bit `0x10` reserved.
+- Budget size 19 B in `current_config.c` and `calc_ble_dividers.py`.
+- Size: flash 335.9 → 281.1 KB, RAM (bss) 104.4 → 94.2 KB.
+
 ### 4.2 Add — on-device ESKF
 
 - Port the ESKF already validated in `sensor_fusion_viewer` / Polar:
@@ -372,6 +383,14 @@ the budgeting algorithm.
 5. **The IMU timestamp fix ships with TIME-SYNC B1.**
 6. **Upstream PRs:** offer gyro scale and the timestamp fixes after bench
    testing, once discussed with the repo owner.
+7. **Before the first GNSS fix the filter runs as an AHRS:**
+   - tilt from accel, heading 0 at start (relative yaw)
+   - gravity tilt correction
+   - switches to GNSS velocity aiding when fixes arrive
+   This keeps VR and indoor use working.
+8. **Absolute heading with no magnetometer:** coarse alignment compares GNSS
+   dv/dt with the tilt-corrected specific force during horizontal
+   acceleration. The velocity-aided ESKF then refines it.
 
 ### 5.1 ESKF timing model (the reason for doing this on-device)
 

@@ -20,7 +20,7 @@ GPS_PV_PACKET_SIZE = 44
 BARO_PACKET_SIZE = 11
 HUM_PACKET_SIZE = 9
 ACCEL_PACKET_SIZE = 19
-GYRO_PACKET_SIZE = 27  # Includes quaternion (default mask 0xF0)
+GYRO_PACKET_SIZE = 19  # mask + time + gyro + temperature (default mask 0xE0)
 MAG_PACKET_SIZE = 13
 
 # ODR mappings

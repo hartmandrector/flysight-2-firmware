@@ -31,16 +31,16 @@
 /* ------------------------------------------------------------------ */
 /* Packet layout control                                              */
 /* ------------------------------------------------------------------ */
-#define GYRO_BLE_MAX_LEN            28u  /* Updated to accommodate quaternion */
+#define GYRO_BLE_MAX_LEN            20u
 
 /* Bit-layout of mask byte (MSB first) */
 #define GYRO_BLE_BIT_TIME           0x80u
 #define GYRO_BLE_BIT_GYRO           0x40u
 #define GYRO_BLE_BIT_TEMPERATURE    0x20u
-#define GYRO_BLE_BIT_QUATERNION     0x10u
+/* 0x10 reserved: was the quaternion; attitude now has its own characteristic */
 
 /* Default mask: all fields enabled */
-#define GYRO_BLE_DEFAULT_MASK       0xF0u
+#define GYRO_BLE_DEFAULT_MASK       0xE0u
 
 /* ------------------------------------------------------------------ */
 /* Public API                                                         */

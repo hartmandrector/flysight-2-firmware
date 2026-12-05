@@ -55,17 +55,9 @@
                                         // Response data (17 bytes): BLE bandwidth summary + warnings
                                         //   [est_bps(u32 LE)][sensor_bps(u32 LE)][al_bps(u32 LE)]
                                         //   [budget_ok][warning_flags(u32 LE)]
-#define SD_CMD_GET_MAG_CAL         0x34 // Payload: (none)
-                                        // Response data (7 bytes): hard-iron calibration + quality
-                                        //   [hx(i16 LE)][hy(i16 LE)][hz(i16 LE)][quality]
-                                        //   Hard iron in milligauss, ENU body frame
-                                        //   quality: 0=UNKNOWN, 1=POOR, 2=OK, 3=GOOD
-                                        //   Hard iron values are zero when quality == UNKNOWN
 
-// Fusion AHRS magnetometer calibration (runtime override)
-#define SD_CMD_SET_FUSION_MAG_HARD 0x20 // Payload: [x_lsb x_msb y_lsb y_msb z_lsb z_msb] (3 × int16_t milligauss, little-endian)
-#define SD_CMD_SET_FUSION_MAG_SOFT 0x21 // Payload: [m0_lsb ...m0_msb m1... m8_msb] (9 × int32_t scaled by 1000000, little-endian)
-#define SD_CMD_RESET_MAG_CAL       0x22 // Payload: (none) — clears hard iron, deletes MAGCAL.BIN, restarts calibration
+// Opcodes 0x20, 0x21, 0x22 and 0x34 (MotionFX magnetometer calibration) are
+// retired; they return CP_STATUS_CMD_NOT_SUPPORTED. Do not reuse them.
 // ... other future SD specific commands, e.g., for enabling/disabling other sensor streams over BLE ...
 
 /**

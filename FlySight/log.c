@@ -580,11 +580,7 @@ void FS_Log_UpdateIMU(void)
 	char *ptr = row + sizeof(row);
 
 	*(--ptr) = '\n';
-	ptr = writeInt32ToBuf(ptr, data->q_z,         4, 1, '\r');
-	ptr = writeInt32ToBuf(ptr, data->q_y,         4, 1, ',');
-	ptr = writeInt32ToBuf(ptr, data->q_x,         4, 1, ',');
-	ptr = writeInt32ToBuf(ptr, data->q_w,         4, 1, ',');
-	ptr = writeInt32ToBuf(ptr, data->temperature, 2, 1, ',');
+	ptr = writeInt32ToBuf(ptr, data->temperature, 2, 1, '\r');
 	ptr = writeInt32ToBuf(ptr, data->az,          5, 1, ',');
 	ptr = writeInt32ToBuf(ptr, data->ay,          5, 1, ',');
 	ptr = writeInt32ToBuf(ptr, data->ax,          5, 1, ',');
@@ -870,8 +866,8 @@ static void FS_Log_WriteSensorHeader(void)
 	FS_Log_WriteSensorBatchString("$UNIT,HUM,s,percent,deg C\n");
 	FS_Log_WriteSensorBatchString("$COL,MAG,time,x,y,z,temperature\n");
 	FS_Log_WriteSensorBatchString("$UNIT,MAG,s,gauss,gauss,gauss,deg C\n");
-	FS_Log_WriteSensorBatchString("$COL,IMU,time,wx,wy,wz,ax,ay,az,temperature,q_w,q_x,q_y,q_z\n");
-	FS_Log_WriteSensorBatchString("$UNIT,IMU,s,deg/s,deg/s,deg/s,g,g,g,deg C,,,,\n");
+	FS_Log_WriteSensorBatchString("$COL,IMU,time,wx,wy,wz,ax,ay,az,temperature\n");
+	FS_Log_WriteSensorBatchString("$UNIT,IMU,s,deg/s,deg/s,deg/s,g,g,g,deg C\n");
 	FS_Log_WriteSensorBatchString("$COL,TIME,time,tow,week\n");
 	FS_Log_WriteSensorBatchString("$UNIT,TIME,s,s,\n");
 	FS_Log_WriteSensorBatchString("$COL,TMRK,time,tow,week,count,acc,flags\n");

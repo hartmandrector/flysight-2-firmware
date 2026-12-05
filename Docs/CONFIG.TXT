@@ -174,14 +174,10 @@ BLE_Accel_Divider: 0 ; Auto-calculate (recommended)
 BLE_Gyro_Divider:  0 ; Auto-calculate (recommended)
 BLE_Mag_Divider:   0 ; Auto-calculate (recommended)
 
-; Sensor Fusion (AHRS)
+; Sensor Fusion (ESKF)
 ;
-; Enable_Fusion: Enable 9-DOF sensor fusion for orientation tracking
-;   0 = Disabled (default)
-;   1 = Enabled (outputs quaternion, heading, pitch, roll)
-;
-; Advanced calibration parameters (Fusion_Gain, Fusion_Accel_Reject,
-; Fusion_Mag_Reject, calibration matrices) are available but not
-; documented here. Use calibration tools for proper setup.
+; Enable_Fusion: on-device attitude estimation ($ATT records)
+;   0 = Disabled
+;   1 = Enabled (default)
 ;
 Enable_Fusion:     1 ; 0 = off, 1 = on

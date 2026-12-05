@@ -38,7 +38,7 @@
 #define CC_BARO_PACKET_SIZE   11u
 #define CC_HUM_PACKET_SIZE     9u
 #define CC_ACCEL_PACKET_SIZE  19u
-#define CC_GYRO_PACKET_SIZE   27u
+#define CC_GYRO_PACKET_SIZE   19u
 #define CC_MAG_PACKET_SIZE    13u
 
 /* Conservative estimate for one ActiveLook pageClearAndDisplay packet:

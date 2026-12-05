@@ -46,8 +46,6 @@
 #include "accel_ble.h"
 #include "gyro_ble.h"
 #include "mag_ble.h"
-#include "fusion_integration.h"
-#include "mag_cal.h"
 
 #define LED_BLINK_MSEC      900
 #define LED_BLINK_TICKS     (LED_BLINK_MSEC*1000/CFG_TS_TICK_VAL)
@@ -110,29 +108,14 @@ void FS_ActiveControl_Init(void)
 
 void FS_ActiveControl_StartFusion(void)
 {
-	// Must run after the configuration has been read: FS_Fusion_Init latches
-	// Enable_Fusion. Called earlier, a freshly reset device saw the zeroed
-	// config, left fusion disabled, and logged all-zero quaternions.
-	FS_Fusion_Init();
-
-	// Start sensor fusion before MagCal so that MotionFX_setKnobs (called
-	// inside FS_Fusion_Start) cannot clobber the MotionFX MagCal global
-	// state that MagCal_Init / MagCal_StartAlgorithm writes next.
-	FS_Fusion_Start();
-
-	// Initialize magnetometer hard iron calibration (must run AFTER
-	// FS_Fusion_Start so MagCal_StartAlgorithm runs last and its
-	// state+0x48=1 / MotionFX_MagCal_init settings are not overwritten).
-	MagCal_Init();
+	// Called after the configuration has been read (Enable_Fusion is only
+	// valid then). The on-device ESKF is started here.
 }
 
 void FS_ActiveControl_DeInit(void)
 {
 	// Update state
 	state = FS_CONTROL_INACTIVE;
-	
-	// Stop sensor fusion
-	FS_Fusion_Stop();
 
 	// Delete timer
 	HW_TS_Delete(led_timer_id);
@@ -193,12 +176,6 @@ void FS_Mag_DataReady_Callback(void)
 		// Save to log file
 		FS_Log_WriteMagData(data);
 	}
-	
-	// Update magnetometer hard iron calibration (raw sensor-frame values)
-	MagCal_Update(data->x, data->y, data->z);
-
-	// Update sensor fusion
-	FS_Fusion_UpdateMag(data->x, data->y, data->z);
 
 	// Update BLE characteristic
 	Custom_MAG_Update(data);
@@ -282,44 +259,19 @@ void FS_ActiveControl_RawReady_Callback(void)
 
 void FS_IMU_DataReady_Callback(void)
 {
-	FS_IMU_Data_t imu_data = *FS_IMU_GetData();
+	const FS_IMU_Data_t *imu_data = FS_IMU_GetData();
 
 	if (state != FS_CONTROL_ACTIVE) return;
 
-	// Update sensor fusion (imu_data.time is in µs; function expects ms)
-	FS_Fusion_UpdateIMU((uint32_t)(imu_data.time / 1000U),
-	                    imu_data.wx, imu_data.wy, imu_data.wz,
-	                    imu_data.ax, imu_data.ay, imu_data.az);
-
-	// Get Fusion output and populate quaternion fields
-	if (FS_Config_Get()->enable_fusion)
-	{
-		float q[4];
-		FS_Fusion_GetQuaternion(q);
-		
-		imu_data.q_w = (int16_t)(q[0] * 10000.0f);
-		imu_data.q_x = (int16_t)(q[1] * 10000.0f);
-		imu_data.q_y = (int16_t)(q[2] * 10000.0f);
-		imu_data.q_z = (int16_t)(q[3] * 10000.0f);
-	}
-	else
-	{
-		// No Fusion data, set quaternion to identity (w=1, x=y=z=0)
-		imu_data.q_w = 10000;
-		imu_data.q_x = 0;
-		imu_data.q_y = 0;
-		imu_data.q_z = 0;
-	}
-
-	// Save to log file (quaternion now populated)
 	if (FS_Config_Get()->enable_logging)
 	{
-		FS_Log_WriteIMUData(&imu_data);
+		// Save to log file
+		FS_Log_WriteIMUData(imu_data);
 	}
 
 	// Update BLE characteristics
-	Custom_ACCEL_Update(&imu_data);
-	Custom_GYRO_Update(&imu_data);
+	Custom_ACCEL_Update(imu_data);
+	Custom_GYRO_Update(imu_data);
 }
 
 void FS_VBAT_ValueReady_Callback(void)

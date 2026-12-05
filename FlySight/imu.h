@@ -36,10 +36,6 @@ typedef struct
 	int32_t ay;				// g * 100000
 	int32_t az;				// g * 100000
 	int16_t temperature;	// degrees C * 100
-	int16_t q_w;			// quaternion W * 10000
-	int16_t q_x;			// quaternion X * 10000
-	int16_t q_y;			// quaternion Y * 10000
-	int16_t q_z;			// quaternion Z * 10000
 } FS_IMU_Data_t;
 
 void FS_IMU_TransferComplete(void);
