@@ -187,6 +187,36 @@ make test_pps_label    # Linux/WSL
 
 ---
 
+### `test_eskf` - ESKF Core Parity
+
+Checks `FlySight/eskf.c` (single precision) against the TypeScript reference
+ESKF in `sensor_fusion_viewer`, using vectors in `eskf_vectors.h`. Regenerate
+the vectors with `node eskf_ref/gen_vectors.mjs` (Node >= 22; the reference
+repository is expected next to this one, or pass its `src/eskf` path).
+
+```bash
+cd Tests
+make test_eskf && ./test_eskf
+```
+
+### `replay/eskf_replay` - Attitude Replay on Recordings
+
+Runs a recorded `SENSOR.CSV` + `TRACK.CSV` through the real
+`FlySight/attitude.c` and `eskf.c` (HAL, sequencer, log and config stubbed in
+`replay/stubs`). GNSS fixes are delivered 80 ms after their epoch, as on the
+device. Prints the filter's EVENT.CSV lines and, while flying (> 20 m/s), the
+circular spread of each body axis' azimuth relative to the GNSS course, for
+the ESKF and (on older recordings) the firmware MotionFX quaternion.
+Recordings without `$VAR,GYRO_SCALE_FIX,1` get the 1.1469 gyro correction.
+
+```powershell
+cd Tests\replay
+python -m ziglang cc -std=gnu11 -O2 -Istubs -I../../FlySight -o eskf_replay.exe eskf_replay.c ../../FlySight/attitude.c ../../FlySight/eskf.c
+.\eskf_replay.exe E:\26-11-22\17-42-54\SENSOR.CSV E:\26-11-22\17-42-54\TRACK.CSV [gnss_lag_ms] [out.csv]
+```
+
+---
+
 ## Building Tests
 
 The C unit tests require a host C compiler. On Windows, use WSL:

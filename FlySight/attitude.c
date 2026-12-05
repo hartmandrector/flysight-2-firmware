@@ -75,6 +75,9 @@
 #define GRAVITY_FORCE_GATE   (0.05f * ESKF_GRAVITY)
 #define GRAVITY_RATE_GATE    (30.0f * DEG2RAD)
 #define GRAVITY_SIGMA        0.5f     // m/s^2
+#define GRAVITY_GNSS_ACCEL   0.5f     // m/s^2; GNSS acceleration above this blocks gravity updates
+#define GNSS_ACCEL_SPAN_US   250000   // Velocity difference span for GNSS acceleration
+#define GNSS_ACCEL_VALID_US  1000000  // GNSS acceleration older than this is ignored
 
 #define ALIGN_WINDOW_US      1000000
 #define ALIGN_WINDOW_TOL_US  100000
@@ -130,9 +133,13 @@ static uint32_t gHistCount, gHistHead;
 static float alignRe, alignIm, alignW;
 static uint32_t alignN;
 
+static float gnssAccel;          // Latest GNSS acceleration magnitude (m/s^2)
+static uint64_t gnssAccelTime;   // Epoch it refers to
+
 static uint32_t imuOverflow, gnssOverflow, samples, outputs;
 static uint32_t gnssAccepted, gnssRejected, gnssStale, resets, alignments;
 static uint32_t maxTaskUs;
+static float nisSum;
 
 /* ------------------------------------------------------------------------ */
 
@@ -358,6 +365,7 @@ static void velocityUpdate(const GnssMeas_t *m)
 		for (int i = 0; i < 3; i++) dv[i] = st.v[i] - vBefore[i];
 		histShift(dv);
 		++gnssAccepted;
+		nisSum += nis;
 		lastAccepted = lastTime;
 		rejects = 0;
 	}
@@ -401,6 +409,22 @@ static void handleGnss(const GnssMeas_t *m)
 	memcpy(h->v, m->v, sizeof(h->v));
 	gHistHead = (gHistHead + 1) % GNSS_HIST_LEN;
 	if (gHistCount < GNSS_HIST_LEN) ++gHistCount;
+
+	/* GNSS acceleration magnitude, to keep accelerations out of the
+	 * gravity (tilt) updates; heading-independent */
+	for (uint32_t k = 1; k < gHistCount; k++)
+	{
+		const Hist_t *o = &gHist[(gHistHead + GNSS_HIST_LEN - 1 - k) % GNSS_HIST_LEN];
+		const uint64_t span = m->epoch - o->time;
+		if (span >= GNSS_ACCEL_SPAN_US)
+		{
+			float dv[3];
+			for (int i = 0; i < 3; i++) dv[i] = m->v[i] - o->v[i];
+			gnssAccel = norm3(dv) / ((float) span * 1e-6f);
+			gnssAccelTime = m->epoch;
+			break;
+		}
+	}
 }
 
 static void output(uint64_t time)
@@ -451,8 +475,12 @@ static void handleImu(const ImuSample_t *s)
 		decoupleVelocity(1.0f, 1.0f);
 		if (s->time >= nextGravity)
 		{
+			const bool gnssAccelerating = (s->time - gnssAccelTime < GNSS_ACCEL_VALID_US)
+					&& (gnssAccel > GRAVITY_GNSS_ACCEL);
 			nextGravity = s->time + GRAVITY_INTERVAL_US;
-			if ((fabsf(norm3(f) - ESKF_GRAVITY) < GRAVITY_FORCE_GATE) && (norm3(g) < GRAVITY_RATE_GATE))
+			if (!gnssAccelerating
+					&& (fabsf(norm3(f) - ESKF_GRAVITY) < GRAVITY_FORCE_GATE)
+					&& (norm3(g) < GRAVITY_RATE_GATE))
 			{
 				(void) FS_ESKF_UpdateGravity(&st, f, GRAVITY_SIGMA, 1e4f, NULL);
 			}
@@ -608,6 +636,9 @@ void FS_Attitude_Start(void)
 	gnssAccepted = gnssRejected = gnssStale = resets = alignments = 0;
 	maxTaskUs = 0;
 	lastTime = 0;
+	gnssAccel = 0.0f;
+	gnssAccelTime = 0;
+	nisSum = 0.0f;
 	reset(NULL);
 
 	UTIL_SEQ_RegTask(1<<CFG_TASK_FS_ATTITUDE_ID, UTIL_SEQ_RFU, FS_Attitude_Task);
@@ -625,8 +656,9 @@ void FS_Attitude_Stop(void)
 	FS_Log_WriteEvent("----------");
 	FS_Log_WriteEvent("ESKF: %lu IMU samples, %lu outputs, %lu resets, %lu heading alignments",
 			samples, outputs, resets, alignments);
-	FS_Log_WriteEvent("ESKF: GNSS %lu accepted, %lu rejected, %lu stale",
-			gnssAccepted, gnssRejected, gnssStale);
+	FS_Log_WriteEvent("ESKF: GNSS %lu accepted, %lu rejected, %lu stale, mean NIS x100 %lu",
+			gnssAccepted, gnssRejected, gnssStale,
+			(uint32_t) (gnssAccepted ? (nisSum / (float) gnssAccepted * 100.0f) : 0.0f));
 	FS_Log_WriteEvent("ESKF: queue overflows IMU %lu, GNSS %lu", imuOverflow, gnssOverflow);
 	FS_Log_WriteEvent("ESKF: %lu us maximum task time", maxTaskUs);
 }
