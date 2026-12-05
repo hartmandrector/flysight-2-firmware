@@ -148,8 +148,16 @@ Implement the plan in that document:
     - EXTI3 priority 2 → 1 (main.c and .ioc).
     - `FS_SensorTime_GetTicks()` is ISR-safe: it adds the pending TIM2 `UIF`
       when CNT has just wrapped.
-  - B2: label each edge from the PVT UTC time, not from TIM-TP arrival order.
-    TIM-TP becomes a diagnostic only.
+  - B2 (**done, pending bench test**):
+    - The PPS EXTI runs at priority 0 and only latches the edge and wakes
+      the GNSS task.
+    - After parsing, the task labels the edge from the latest fully valid
+      NAV-PVT (`FlySight/pps_label.h`, host test `Tests/test_pps_label.c`).
+    - Acceptance window: PVT age ≤ 1.5 s, estimate 400 ms early to 50 ms
+      late. A late estimate can only mean wrong rounding.
+    - TIM-TP is kept as a diagnostic only. EVENT.CSV logs the counts:
+      labelled / skipped (no time, stale, off grid) / overwritten / TIM-TP
+      agreement.
 - **Part A** (new reference record): `$TMRK` from an MCU-driven `GNSS_EXTINT`
   edge and `UBX-TIM-TM2`.
   - **Rebase on upstream `80fe307` first.** It changes the start-pistol

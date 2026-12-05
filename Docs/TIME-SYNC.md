@@ -1,7 +1,9 @@
 # SENSOR.CSV ↔ GNSS Time Synchronization — Analysis and Plan
 
-Status: **planning only, nothing implemented.** Branch base: `developfusion`
-(`v2026.05.13.develop-44-gb9e5f4c`).
+Status: **Part B implemented on `developfusion`** (B1: `91109b5`, B2: this
+change). Part A is not started. Bench results are in
+[DEV-ROADMAP.md](DEV-ROADMAP.md) §2.2–2.3.
+Branch base: `developfusion` (`v2026.05.13.develop-44-gb9e5f4c`).
 
 Goal: every SENSOR.CSV sample can be mapped to UTC (and so to TRACK.CSV) to
 **better than 1 ms**, with **no ambiguity**. The mapping must not depend on

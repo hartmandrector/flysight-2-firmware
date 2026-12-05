@@ -172,13 +172,37 @@ wsl ./test_time
 
 ---
 
-## Building Tests (Linux/WSL Only)
+### `test_pps_label` - PPS Edge Labelling (TIME-SYNC B2)
 
-The `test_time` unit test requires gcc. On Windows, use WSL:
+Unit tests for labelling each PPS edge with its UTC second from NAV-PVT
+(`FlySight/pps_label.h`): UTC-based TOW convention, negative nanoseconds,
+edges before/after the PVT, latency rejection, stale PVT, week rollover.
+
+**Build & Run:**
+```bash
+cd Tests
+make test_pps_label    # Linux/WSL
+./test_pps_label
+```
+
+---
+
+## Building Tests
+
+The C unit tests require a host C compiler. On Windows, use WSL:
 
 ```bash
 cd Tests
-wsl make test_time
+wsl make run_test
+```
+
+Or, without WSL, use the `ziglang` pip package's bundled compiler:
+
+```powershell
+cd Tests
+python -m pip install ziglang
+python -m ziglang cc -std=c99 -I../FlySight -I../Core/Inc -o test_pps_label.exe test_pps_label.c
+.\test_pps_label.exe
 ```
 
 The Python calculator (`calc_ble_dividers.py`) requires no compilation - just run it with Python 3.7+.

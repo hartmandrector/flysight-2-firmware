@@ -26,6 +26,7 @@
 #include "config.h"
 #include "gnss.h"
 #include "log.h"
+#include "pps_label.h"
 #include "sensor_time.h"
 #include "state.h"
 #include "stm32_seq.h"
@@ -35,6 +36,8 @@
 
 #define GNSS_UPDATE_MSEC    40
 #define GNSS_UPDATE_RATE    (GNSS_UPDATE_MSEC*1000/CFG_TS_TICK_VAL)
+
+#define GNSS_PPS_MAX_TACC_NS  100000000UL	// PVT time accuracy needed to label PPS
 
 #define UBX_NUM_CHANNELS	72		// For MAX-M8
 #define UBX_PAYLOAD_LEN		(8+12*UBX_NUM_CHANNELS) // Payload for single UBX message
@@ -390,12 +393,31 @@ static union
 // Saved GNSS messages
 static uint32_t gnssTimeOfWeek;
 static uint8_t  gnssMsgReceived;
-static bool validTime;
 
 static FS_GNSS_Data_t gnssData;
 static FS_GNSS_Time_t gnssTime;
 static volatile uint64_t ppsTicks;	// Sensor time captured at PPS EXTI entry
 static FS_GNSS_Int_t  gnssInt;
+
+// PPS labelling (TIME-SYNC B2)
+static volatile bool     ppsPending;	// Edge captured, not yet labelled
+static volatile uint64_t ppsEdgeTicks;	// Sensor time of pending edge
+
+static bool     pvtTimeValid;	// Latest PVT has valid, resolved UTC time
+static int64_t  pvtUtcMs;		// UTC of latest PVT epoch (ms since 1980-01-06)
+static uint64_t pvtTicks;		// Sensor time latest PVT was parsed
+
+static bool     tpValid;		// TIM-TP received since last edge (diagnostic only)
+static uint32_t tpTowMS;
+static uint16_t tpWeek;
+
+static uint32_t ppsLabelled;
+static uint32_t ppsNoTime;
+static uint32_t ppsStale;
+static uint32_t ppsOffGrid;
+static uint32_t ppsOverwritten;
+static uint32_t tpAgree;
+static uint32_t tpDisagree;
 
 static uint8_t timer_id;
 
@@ -428,6 +450,7 @@ extern UART_HandleTypeDef huart1;
 
 static void FS_GNSS_Timer(void);
 static void FS_GNSS_Update(void);
+static void FS_GNSS_LabelTimepulse(void);
 
 static void (*data_ready_callback)(void) = NULL;
 static void (*time_ready_callback)(bool validTime) = NULL;
@@ -681,6 +704,18 @@ static void FS_GNSS_HandlePvt(void)
 	gnssData.velD = gnssPayload.navPvt.velD;
 	gnssData.sAcc = gnssPayload.navPvt.sAcc;
 
+	// Keep the UTC time of this epoch and when it was parsed, for PPS labelling.
+	// valid bits: 0 = validDate, 1 = validTime, 2 = fullyResolved
+	pvtTicks = FS_SensorTime_GetTicks();
+	pvtTimeValid = ((gnssPayload.navPvt.valid & 0x07) == 0x07)
+			&& (gnssPayload.navPvt.tAcc <= GNSS_PPS_MAX_TACC_NS);
+	if (pvtTimeValid)
+	{
+		pvtUtcMs = FS_PPS_UtcMs(gnssPayload.navPvt.year, gnssPayload.navPvt.month,
+				gnssPayload.navPvt.day, gnssPayload.navPvt.hour, gnssPayload.navPvt.min,
+				gnssPayload.navPvt.sec, gnssPayload.navPvt.nano);
+	}
+
 	FS_GNSS_ReceiveMessage(UBX_MSG_PVT, gnssPayload.navPvt.iTOW);
 }
 
@@ -695,9 +730,10 @@ static void FS_GNSS_HandleVelocity(void)
 
 static void FS_GNSS_HandleTp(void)
 {
-	gnssTime.towMS = gnssPayload.timTp.towMS;
-	gnssTime.week = gnssPayload.timTp.week;
-	validTime = true;
+	// Diagnostic only: compared against the PVT-based label of the next edge
+	tpTowMS = gnssPayload.timTp.towMS;
+	tpWeek = gnssPayload.timTp.week;
+	tpValid = true;
 }
 
 static void FS_GNSS_HandleTm2(void)
@@ -925,7 +961,17 @@ void FS_GNSS_Init(void)
 	// Reset state
 	gnssTimeOfWeek = 0;
 	gnssMsgReceived = 0;
-	validTime = false;
+
+	ppsPending = false;
+	pvtTimeValid = false;
+	tpValid = false;
+	ppsLabelled = 0;
+	ppsNoTime = 0;
+	ppsStale = 0;
+	ppsOffGrid = 0;
+	ppsOverwritten = 0;
+	tpAgree = 0;
+	tpDisagree = 0;
 
 	updateCount = 0;
 	updateTotalTime = 0;
@@ -1009,6 +1055,13 @@ void FS_GNSS_DeInit(void)
 			(updateCount > 0) ? (updateTotalTime / updateCount) : 0);
 	FS_Log_WriteEvent("%lu ms maximum time spent in GNSS update task", updateMaxTime);
 	FS_Log_WriteEvent("%lu ms maximum time between calls to GNSS update task", updateMaxInterval);
+	FS_Log_WriteEvent("----------");
+	FS_Log_WriteEvent("%lu PPS edges labelled from PVT", ppsLabelled);
+	FS_Log_WriteEvent("%lu PPS edges skipped: no valid PVT time", ppsNoTime);
+	FS_Log_WriteEvent("%lu PPS edges skipped: PVT too old", ppsStale);
+	FS_Log_WriteEvent("%lu PPS edges skipped: off the UTC second grid", ppsOffGrid);
+	FS_Log_WriteEvent("%lu PPS edges overwritten before labelling", ppsOverwritten);
+	FS_Log_WriteEvent("%lu/%lu labelled PPS edges agree with TIM-TP", tpAgree, tpAgree + tpDisagree);
 }
 
 void FS_GNSS_Start(void)
@@ -1077,6 +1130,9 @@ static void FS_GNSS_Update(void)
 		}
 	}
 
+	// Label any PPS edge now that the latest NAV-PVT has been parsed
+	FS_GNSS_LabelTimepulse();
+
 	if (FS_Config_Get()->enable_raw)
 	{
 		while (writeIndex / GNSS_RAW_BUF_LEN != gnssRawIndex)
@@ -1106,16 +1162,80 @@ void FS_GNSS_TimepulseCapture(void)
 	ppsTicks = FS_SensorTime_GetTicks();
 }
 
+/* Runs in the PPS EXTI (highest priority): only latch the edge and wake the
+ * GNSS task, which labels it after parsing any pending NAV-PVT. */
 void FS_GNSS_Timepulse(void)
 {
-	gnssTime.time = ppsTicks;
+	if (ppsPending)
+	{
+		++ppsOverwritten;
+	}
+
+	ppsEdgeTicks = ppsTicks;
+	ppsPending = true;
+
+	UTIL_SEQ_SetTask(1<<CFG_TASK_FS_GNSS_UPDATE_ID, CFG_SCH_PRIO_1);
+}
+
+static void FS_GNSS_LabelTimepulse(void)
+{
+	uint32_t primask_bit;
+	uint64_t edgeTicks;
+	bool pending;
+	bool valid = false;
+
+	primask_bit = __get_PRIMASK();
+	__disable_irq();
+	pending = ppsPending;
+	edgeTicks = ppsEdgeTicks;
+	ppsPending = false;
+	__set_PRIMASK(primask_bit);
+
+	if (!pending)
+	{
+		return;
+	}
+
+	gnssTime.time = edgeTicks;
+
+	if (!pvtTimeValid)
+	{
+		++ppsNoTime;
+	}
+	else
+	{
+		switch (FS_PPS_Label(pvtUtcMs, pvtTicks, edgeTicks, &gnssTime.towMS, &gnssTime.week))
+		{
+		case PPS_LABEL_OK:
+			valid = true;
+			++ppsLabelled;
+			break;
+		case PPS_LABEL_STALE:
+			++ppsStale;
+			break;
+		case PPS_LABEL_OFF_GRID:
+			++ppsOffGrid;
+			break;
+		}
+	}
+
+	if (valid && tpValid)
+	{
+		if ((tpTowMS == gnssTime.towMS) && (tpWeek == gnssTime.week))
+		{
+			++tpAgree;
+		}
+		else
+		{
+			++tpDisagree;
+		}
+	}
+	tpValid = false;
 
 	if (time_ready_callback)
 	{
-		time_ready_callback(validTime);
+		time_ready_callback(valid);
 	}
-
-	validTime = false;
 }
 
 const FS_GNSS_Time_t *FS_GNSS_GetTime(void)
