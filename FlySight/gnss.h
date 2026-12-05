@@ -90,6 +90,7 @@ void FS_GNSS_Stop(void);
 const FS_GNSS_Data_t *FS_GNSS_GetData(void);
 void FS_GNSS_DataReady_SetCallback(void (*callback)(void));
 
+void FS_GNSS_TimepulseCapture(void);
 void FS_GNSS_Timepulse(void);
 const FS_GNSS_Time_t *FS_GNSS_GetTime(void);
 void FS_GNSS_TimeReady_SetCallback(void (*callback)(bool));

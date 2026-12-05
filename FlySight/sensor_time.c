@@ -88,15 +88,25 @@ void FS_SensorTime_Stop(void)
 
 uint64_t FS_SensorTime_GetTicks(void)
 {
-	uint32_t hi1, hi2, lo;
+	uint32_t primask_bit = __get_PRIMASK();
+	uint32_t hi, lo;
 
-	do {
-		hi1 = overflow_count;
-		lo = TIM2->CNT;
-		hi2 = overflow_count;
-	} while (hi1 != hi2);
+	__disable_irq();
 
-	return ((uint64_t)hi1 << 32) | lo;
+	hi = overflow_count;
+	lo = TIM2->CNT;
+
+	/* If the caller blocks the TIM2 IRQ (e.g. another ISR at priority 0) and
+	 * the counter has just wrapped, the overflow is pending but not yet
+	 * counted. A small CNT means it was read after the wrap. */
+	if ((TIM2->SR & TIM_SR_UIF) && (lo < 0x80000000U))
+	{
+		++hi;
+	}
+
+	__set_PRIMASK(primask_bit);
+
+	return ((uint64_t)hi << 32) | lo;
 }
 
 void TIM2_IRQHandler(void)

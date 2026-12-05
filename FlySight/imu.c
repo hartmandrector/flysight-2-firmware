@@ -102,6 +102,9 @@ static volatile bool busy = false;
 static volatile bool enableLoggingCb = false;
 static volatile bool overrunPending = false;
 
+static volatile uint64_t int1Ticks;	// Sensor time captured at INT1 EXTI entry
+static uint64_t readTicks;			// Timestamp of the sample being read (valid while busy)
+
 typedef enum {
     IMU_STATE_UNINITIALIZED = 0,
     IMU_STATE_INIT_FAILED,
@@ -400,14 +403,17 @@ void FS_IMU_Stop(void)
 	imuState = IMU_STATE_READY;
 }
 
+void FS_IMU_CaptureTime(void)
+{
+	int1Ticks = FS_SensorTime_GetTicks();
+}
+
 void FS_IMU_Read(void)
 {
 	if (imuState != IMU_STATE_ACTIVE)
 	{
 		return;
 	}
-
-	imuData.time = FS_SensorTime_GetTicks();
 
 	if (handleRead)
 	{
@@ -444,6 +450,10 @@ static void FS_IMU_BeginRead(bool enableLogging)
 	busy = true;
 	enableLoggingCb = enableLogging;
 
+	/* Latch the edge time for this read only. An edge that arrives while
+	 * busy (overrun) must not retime the sample already in flight. */
+	readTicks = int1Ticks;
+
 	__set_PRIMASK(primask_bit);
 
 	CS_LOW();
@@ -476,6 +486,7 @@ static void FS_IMU_Read_Callback(HAL_StatusTypeDef result)
 	 */
 	if (shouldLog)
 	{
+		imuData.time = readTicks;
 		imuData.temperature = (((int16_t) ((dataBuf[2] << 8) | dataBuf[1])) * 100) / 256 + 2500;
 
 		imuData.wy = (((int64_t) (int16_t) ((dataBuf[4] << 8) | dataBuf[3])) * gyroFactor) / 32768;

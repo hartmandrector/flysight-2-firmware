@@ -28,6 +28,8 @@
 #include "stm32wbxx_it.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "gnss.h"
+#include "imu.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -237,7 +239,11 @@ void EXTI2_IRQHandler(void)
 void EXTI3_IRQHandler(void)
 {
   /* USER CODE BEGIN EXTI3_IRQn 0 */
-
+  /* Timestamp the PPS edge before HAL dispatch */
+  if (__HAL_GPIO_EXTI_GET_IT(GNSS_PPS_Pin) != 0x00u)
+  {
+    FS_GNSS_TimepulseCapture();
+  }
   /* USER CODE END EXTI3_IRQn 0 */
   HAL_GPIO_EXTI_IRQHandler(GNSS_PPS_Pin);
   /* USER CODE BEGIN EXTI3_IRQn 1 */
@@ -377,7 +383,11 @@ void USB_LP_IRQHandler(void)
 void EXTI9_5_IRQHandler(void)
 {
   /* USER CODE BEGIN EXTI9_5_IRQn 0 */
-
+  /* Timestamp the IMU data-ready edge before HAL dispatch */
+  if (__HAL_GPIO_EXTI_GET_IT(IMU_INT1_Pin) != 0x00u)
+  {
+    FS_IMU_CaptureTime();
+  }
   /* USER CODE END EXTI9_5_IRQn 0 */
   HAL_GPIO_EXTI_IRQHandler(MAG_INT_Pin);
   HAL_GPIO_EXTI_IRQHandler(CHG_STAT_Pin);

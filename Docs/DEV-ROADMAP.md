@@ -142,9 +142,12 @@ changes the heuristic again. Firmware announces the fix explicitly:
 
 Implement the plan in that document:
 - **Part B** (keeps the `$TIME` format and fixes existing consumers):
-  - B1: timestamp the PPS edge on EXTI entry, EXTI3 priority 2 → 1, make
-    `FS_SensorTime_GetTicks()` safe with a pending TIM2 overflow (latent
-    2³² µs bug for every ISR timestamp).
+  - B1 (**done**, shipped with the IMU timestamp fix):
+    - The PPS edge is timestamped at `EXTI3_IRQHandler` entry
+      (`FS_GNSS_TimepulseCapture`).
+    - EXTI3 priority 2 → 1 (main.c and .ioc).
+    - `FS_SensorTime_GetTicks()` is ISR-safe: it adds the pending TIM2 `UIF`
+      when CNT has just wrapped.
   - B2: label each edge from the PVT UTC time, not from TIM-TP arrival order.
     TIM-TP becomes a diagnostic only.
 - **Part A** (new reference record): `$TMRK` from an MCU-driven `GNSS_EXTINT`
@@ -157,12 +160,43 @@ Implement the plan in that document:
 
 ### 2.3 IMU / sensor latency and sampling audit
 
-Read-only audit first, then small fixes:
+Findings and fixes so far (from code review):
 
-- **IMU timestamp path:** `FS_IMU_Read` reads `FS_SensorTime_GetTicks()` in
-  the INT1 EXTI at priority 2 ([imu.c](../FlySight/imu.c) `imuData.time`).
-  Measure ISR entry latency, and move the read to the very top of the IRQ
-  handler, the same as TIME-SYNC B1.
+- **IMU timestamp at IRQ entry (done):**
+  - `EXTI9_5_IRQHandler` calls `FS_IMU_CaptureTime()` before HAL dispatch.
+  - The time is latched into the read only when that read actually starts
+    (`readTicks`, in `FS_IMU_BeginRead` under the `busy` lock).
+  - It is copied into `imuData.time` in the DMA-complete callback, together
+    with the gyro and accel values.
+  - **Bug fixed:** `FS_IMU_Read` used to write `imuData.time` on every INT1
+    edge, even when a read was already in flight. An overrun therefore
+    stamped the in-flight sample with the *next* edge's time.
+- **Interrupt priorities:**
+
+  | Priority | Interrupts |
+  |---|---|
+  | 0 | SysTick, TIM2 (sensor clock) |
+  | 1 | SPI1 DMA (IMU, DMA2 Ch1/2; upstream `e0332f6`), **EXTI3 / PPS (now)** |
+  | 2 | other EXTI (IMU INT1, mag, baro, hum, VBUS, button) |
+  | 3 | other DMA, I2C, UARTs, RTC wakeup |
+
+  The IMU data-ready chain (`FS_IMU_DataReady_Callback`: log ring, BLE build)
+  runs inside the priority-1 DMA ISR. Upstream's callback is light, so this
+  is fine there.
+- **Fork-only problem: MotionFX runs inside that priority-1 ISR**
+  (`FS_Fusion_UpdateIMU` in `active_control.c`).
+  - While it runs, no EXTI (PPS, INT1, mag, baro) can be serviced, so their
+    timestamps slip by the MotionFX runtime. This is the likely cause of the
+    1–2 ms PPS edge scatter in TIME-SYNC §1.2.
+  - It also lets the IMU update preempt `FS_Fusion_UpdateMag` / MagCal
+    (I2C DMA at priority 3) partway through: a data race on MotionFX state.
+  - Not fixed on `developfusion`. To validate time sync there, bench-test
+    with `Enable_Fusion: 0` as well.
+  - On `developESKF` the ISR only queues `{time, gyro, accel}`, and the ESKF
+    runs in a sequencer task (see §5.1).
+
+Still to do (bench / measurement):
+
 - **LSM6DSO group delay** per configured ODR / LPF setting (CTRL1_XL,
   CTRL6_C/CTRL8_XL). Document it as a fixed offset per ODR, or log it in
   the header.
@@ -171,8 +205,9 @@ Read-only audit first, then small fixes:
   Check the `$IMU` interval jitter histogram.
 - **Accel/gyro ODR coherence:** make sure both run at the same ODR when
   fusion is on, so each sample pair is from the same instant.
-- **Other sensors** (baro, hum, mag): note how each is timestamped
-  (DRDY vs. poll) and the worst-case age.
+- **Other sensors** (baro, hum, mag): they are still timestamped inside the
+  HAL callback, not at IRQ entry. Mag shares EXTI9_5, so it is cheap to
+  move if needed.
 - **Logging/BLE pressure:** check that the SD batch writer and the BLE TX
   queue don't stall the IMU read path. Reuse `Tests/BLE_Stress_Test.md` and
   `Tests/calc_ble_dividers.py`.
@@ -303,6 +338,14 @@ actually taken:
     latency audit (§2.3). If they differ, document them; don't resample.
 - **The timestamp is taken at the start of the IRQ** (§2.2 B1 / §2.3), so its
   jitter is bounded and doesn't depend on load.
+- **The filter never runs in an interrupt.**
+  - The SPI1 DMA-complete ISR (priority 1) pushes `{time, gyro, accel}` into
+    a single-producer queue and schedules a sequencer task.
+  - The task drains the queue in order and propagates once per sample.
+  - That keeps every edge interrupt free to timestamp promptly, and it
+    serializes IMU, GNSS and (optional) mag updates without data races.
+  - Queue depth covers the worst task latency at the maximum ODR. Overflow
+    is counted and logged, never silently dropped.
 - **GNSS updates are applied at their true epoch.**
   - Convert the PVT epoch to sensor time through the fixed time sync
     (`$TIME` / `$TMRK`), then subtract the configured velocity lag.

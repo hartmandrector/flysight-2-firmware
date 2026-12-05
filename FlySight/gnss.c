@@ -394,6 +394,7 @@ static bool validTime;
 
 static FS_GNSS_Data_t gnssData;
 static FS_GNSS_Time_t gnssTime;
+static volatile uint64_t ppsTicks;	// Sensor time captured at PPS EXTI entry
 static FS_GNSS_Int_t  gnssInt;
 
 static uint8_t timer_id;
@@ -1100,9 +1101,14 @@ const FS_GNSS_Data_t *FS_GNSS_GetData(void)
 	return &gnssData;
 }
 
+void FS_GNSS_TimepulseCapture(void)
+{
+	ppsTicks = FS_SensorTime_GetTicks();
+}
+
 void FS_GNSS_Timepulse(void)
 {
-	gnssTime.time = FS_SensorTime_GetTicks();
+	gnssTime.time = ppsTicks;
 
 	if (time_ready_callback)
 	{
