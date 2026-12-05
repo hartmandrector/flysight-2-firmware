@@ -183,6 +183,21 @@ Findings and fixes so far (from code review):
   The IMU data-ready chain (`FS_IMU_DataReady_Callback`: log ring, BLE build)
   runs inside the priority-1 DMA ISR. Upstream's callback is light, so this
   is fine there.
+- **Bench, 12-05 (fusion never actually ran in these sessions; see the
+  init-order fix):**
+
+  | Session | PPS edge scatter |
+  |---|---|
+  | 85 s | sd 0.4 µs |
+  | 131 s | sd 4.6 µs, max 39 µs |
+  | 34 s | sd 133 µs, max 597 µs |
+  | old firmware | sd 326 µs, max 1946 µs |
+
+  The remaining scatter is load-dependent. EXTI3 at priority 1 still waits
+  for a running priority-1 SPI1 DMA ISR, and that ISR's `Custom_*_Update`
+  BLE calls block on CPU2. **Next (with B2):** EXTI3 → priority 0, capture
+  only, and do the `$TIME` labelling/callback work in task context.
+  IMU dt is clean: sd 3.5 µs, no duplicates after `4efaf11`.
 - **Fork-only problem: MotionFX runs inside that priority-1 ISR**
   (`FS_Fusion_UpdateIMU` in `active_control.c`).
   - While it runs, no EXTI (PPS, INT1, mag, baro) can be serviced, so their
