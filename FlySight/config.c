@@ -334,7 +334,7 @@ void FS_Config_Init(void)
 	config.min_angle      = 5;
 
 	*(config.al_id) = '\0';
-	config.al_mode        = 1;
+	config.al_mode        = 0;     // Off unless AL_Mode is set in CONFIG.TXT (avoids BLE central scanning)
 	config.al_rate        = 1000;
 	config.num_al_lines   = 0;
 
