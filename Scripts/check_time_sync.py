@@ -19,12 +19,14 @@ $TMRK (MCU-raised edge timestamped by the receiver, Part A)
   - straight-line fit: drift and residual
 
 A-B agreement
-  - difference between the sensor-time -> TOW offsets of the two fits at the
-    middle of the overlap (us). Acceptance: within ~10 us. If the receiver
-    reports time marks on GNSS time instead of UTC, the whole-second
-    (leap-second) part is reported separately.
+  - each $TMRK compared with $TIME interpolated between its neighbouring PPS
+    edges (slow clock wander cancels). Acceptance: within ~10 us. A small
+    constant offset (PPS interrupt entry latency, ~2-3 us) is expected. If
+    the receiver reports time marks on GNSS time instead of UTC, the
+    whole-second (leap-second) part is reported separately.
 """
 
+import bisect
 import statistics as st
 import sys
 
@@ -93,10 +95,8 @@ def check_tmrk(tmrk):
     acc = [r[4] for r in tmrk]
     print(f"    accuracy estimate: median {st.median(acc)} ns, max {max(acc)} ns")
     jumps = [(b[3] - a[3]) % 65536 for a, b in zip(tmrk, tmrk[1:])]
-    dt = [round(b[0] - a[0]) for a, b in zip(tmrk, tmrk[1:])]
-    gaps = sum(1 for j, d in zip(jumps, dt) if j != d)
-    print(f"    counter steps != sensor-time steps: {gaps}"
-          f"  (skipped marks: {sum(j - 1 for j in jumps if j > 1)})")
+    print(f"    counter gaps: {sum(1 for j in jumps if j != 1)}"
+          f"  (marks not logged between records: {sum(j - 1 for j in jumps if j > 1)})")
     t = [r[0] for r in tmrk]
     g = [week_tow(r[2], r[1]) for r in tmrk]
     a, b, res = fit_line(t, g)
@@ -106,20 +106,29 @@ def check_tmrk(tmrk):
     return (a, b, t[0], t[-1]), bases
 
 
-def check_agreement(fa, fb, bases):
-    lo, hi = max(fa[2], fb[2]), min(fa[3], fb[3])
-    if hi <= lo:
+def check_agreement(time, tmrk, bases):
+    """Compare each $TMRK with $TIME interpolated between its neighbouring
+    PPS edges, so slow clock wander common to both cancels."""
+    t_pps = [r[0] for r in time]
+    g_pps = [week_tow(r[2], r[1]) for r in time]
+    diffs = []
+    for r in tmrk:
+        i = bisect.bisect(t_pps, r[0])
+        if 0 < i < len(time) and round(t_pps[i] - t_pps[i - 1]) == 1:
+            t0, t1, g0, g1 = t_pps[i - 1], t_pps[i], g_pps[i - 1], g_pps[i]
+            g = g0 + (g1 - g0) * (r[0] - t0) / (t1 - t0)
+            diffs.append(week_tow(r[2], r[1]) - g)
+    if not diffs:
         print("  A-B: no overlap")
         return
-    tm = (lo + hi) / 2
-    diff = (fb[0] + fb[1] * tm) - (fa[0] + fa[1] * tm)   # TMRK - TIME (s)
-    whole = round(diff)
-    frac_us = (diff - whole) * 1e6
+    whole = round(st.median(diffs))
+    us = [(d - whole) * 1e6 for d in diffs]
     note = ""
     if whole:
         note = f"  (+{whole} s whole-second offset"
         note += ", expected for GNSS-time marks: leap seconds)" if 1 in bases else ")"
-    print(f"  A-B agreement (TMRK - TIME at t={tm:.1f} s): {frac_us:+.2f} us{note}")
+    print(f"  A-B agreement (TMRK - interpolated TIME, n={len(us)}): mean {st.fmean(us):+.2f} us,"
+          f" sd {st.pstdev(us):.2f} us, range {min(us):+.2f}..{max(us):+.2f} us{note}")
 
 
 def main(paths):
@@ -130,7 +139,7 @@ def main(paths):
         fb_time = check_time(time)
         fb_tmrk, bases = check_tmrk(tmrk)
         if fb_time and fb_tmrk:
-            check_agreement(fb_time, fb_tmrk, bases)
+            check_agreement(time, tmrk, bases)
         print()
 
 

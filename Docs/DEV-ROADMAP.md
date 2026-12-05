@@ -158,9 +158,19 @@ Implement the plan in that document:
     - TIM-TP is kept as a diagnostic only. EVENT.CSV logs the counts:
       labelled / skipped (no time, stale, off grid) / overwritten / TIM-TP
       agreement.
-- **Part A** (**implemented, pending bench test**): `$TMRK` from an
-  MCU-driven `GNSS_EXTINT` edge and `UBX-TIM-TM2`
+- **Part A** (**done, bench-tested 12-05 22:53, `7f7e530`**): `$TMRK` from
+  an MCU-driven `GNSS_EXTINT` edge and `UBX-TIM-TM2`
   ([time_mark.c](../FlySight/time_mark.c)).
+  - 199/205 marks logged; the other 6 had no valid receiver time yet.
+    0 timeouts / mismatches. Raising a mark takes at most 3 µs.
+  - Receiver side: time base UTC, accuracy median 40 ns.
+  - Mark by mark, `$TMRK` − `$TIME` = **+2.60 µs mean, 0.88 µs sd**.
+    The offset is constant PPS interrupt entry latency.
+  - Both straight-line fits leave the same ~7 µs sd residual. That is
+    sensor-clock (TIM2) wander, not measurement noise. Consumers should
+    interpolate between marks rather than fit one line per session.
+  - One 0.49 s mark interval near the start: a one-off timer-server phase
+    shift (likely the RTC being set from GNSS). Harmless.
   - Owns the TM2 callback only in active mode. Start mode sets its own,
     and the modes never overlap.
 - `Scripts/check_time_sync.py` (**done**) reports:
