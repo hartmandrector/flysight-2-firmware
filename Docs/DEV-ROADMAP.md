@@ -215,6 +215,13 @@ Findings and fixes so far (from code review):
   dominant PPS latency source.
   **Next (with B2):** EXTI3 → priority 0, capture only, and do the `$TIME`
   labelling/callback work in task context.
+- **B2 bench result (12-05 22:33, fusion on, 202 s, `92ebabb`):**
+  - `$TIME` label errors: **0/184**, with 0 missing seconds.
+  - PPS edges: residual sd 13.5 µs, max 36 µs (fusion on; was 363 / 1877 µs).
+  - EVENT.CSV: 185 labelled, 17 off-grid skips (all before the first
+    label, i.e. at start-up), 0 stale, 0 overwritten.
+  - TIM-TP agreed with the PVT label on 172/185 edges.
+  - IMU: dt sd 3.9 µs, no gaps or duplicates; quaternion OK.
   IMU dt is clean: sd 3.5 µs, no duplicates after `4efaf11`.
 - **Fork-only problem: MotionFX runs inside that priority-1 ISR**
   (`FS_Fusion_UpdateIMU` in `active_control.c`).
