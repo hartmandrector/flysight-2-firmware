@@ -179,6 +179,9 @@ void FS_ActiveMode_Init(void)
 		FS_GNSS_Stop();
 	}
 
+	/* Start sensor fusion and MagCal now that the configuration is loaded */
+	FS_ActiveControl_StartFusion();
+
 	if (FS_Config_Get()->enable_baro)
 	{
 		/* Start barometer */

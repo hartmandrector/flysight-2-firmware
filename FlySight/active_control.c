@@ -106,8 +106,13 @@ void FS_ActiveControl_Init(void)
 	ACCEL_BLE_Init();
 	GYRO_BLE_Init();
 	MAG_BLE_Init();
-	
-	// Initialize sensor fusion
+}
+
+void FS_ActiveControl_StartFusion(void)
+{
+	// Must run after the configuration has been read: FS_Fusion_Init latches
+	// Enable_Fusion. Called earlier, a freshly reset device saw the zeroed
+	// config, left fusion disabled, and logged all-zero quaternions.
 	FS_Fusion_Init();
 
 	// Start sensor fusion before MagCal so that MotionFX_setKnobs (called

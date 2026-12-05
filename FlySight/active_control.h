@@ -27,6 +27,7 @@
 #include <stdbool.h>
 
 void FS_ActiveControl_Init(void);
+void FS_ActiveControl_StartFusion(void);
 void FS_ActiveControl_DeInit(void);
 void FS_ActiveControl_SetHealthStatus(bool isSystemHealthy);
 
