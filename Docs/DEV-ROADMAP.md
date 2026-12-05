@@ -1,0 +1,324 @@
+# Development Roadmap — upstream sync, time sync, gyro scale, ESKF
+
+Status: **planning, nothing implemented.** Written 2026-12-05 on `developfusion`
+(`6fc802e`).
+
+Work is in four phases, in order:
+
+1. Sync with upstream (`flysight/flysight-2-firmware`).
+2. Correctness fixes on the current fusion branch: time sync, gyro scale,
+   IMU latency audit.
+3. Fast-forward `develop`, then branch `developESKF`.
+4. On `developESKF`: remove MotionFX and MagCal, add an on-device ESKF, and
+   give attitude its own CSV record and BLE characteristic.
+
+---
+
+## 0. Where things stand
+
+### Branches
+
+| Branch | Head | Notes |
+|---|---|---|
+| `developfusion` (current) | `6fc802e` time-sync bug | MotionFX 9-DOF + MagCal + BLE sensor streams. 10 commits ahead of `develop`. |
+| `develop` | `06f7fd2` | Ancestor of `developfusion`, so it can fast-forward. |
+| `master` | `6061363` | Old. |
+| `upstream/master` | `9ec7186` | 2 commits we don't have (see 1.1). |
+| `upstream/develop` | `80fe307` | **11 commits** we don't have. The ActiveLook/BLE-central history from earlier is already merged (merge base `68f438e`). |
+
+### Build footprint (`Debug/flysight-2-firmware.elf`, May 2026 build)
+
+| | Bytes |
+|---|---|
+| text (flash) | 303,586 |
+| data | 630 |
+| bss (RAM) | 101,694 |
+
+Linker script: our [STM32WB5MMGHX_FLASH.ld](../STM32WB5MMGHX_FLASH.ld) uses
+`FLASH ORIGIN 0x08000000, LENGTH 0x88000` (dev unit, no bootloader, 544 KB).
+Upstream uses `0x08019200 / 0x6EE00` (bootloader, **444 KB**). The release
+layout has the hard limit, so budget against 444 KB. Today there is about
+140 KB of headroom.
+
+---
+
+## 1. Phase 1 — Upstream sync
+
+### 1.1 What is new upstream (11 commits on `upstream/develop`, which includes both `upstream/master` commits)
+
+| Commit | What | Want? | Files |
+|---|---|---|---|
+| `fd5114e` | **Session folder named from the RTC at the end of the session.** Fixes first-session-after-flash flights stuck in `/temp/NNNN`. Start mode now runs the sensor timer. | **Yes** (this is the "folder naming" change) | `log.c`, `start_mode.c` |
+| `47bb6db` | USB MSC: failed CSW for unsupported SCSI opcodes (macOS mount fix) | Yes | ST USB middleware (local patch) |
+| `80fe307` | Start-pistol countdown runs from a task (fixes watchdog reset). `FS_Audio_BeepSync`. Only accept the time mark raised for the start tone. | **Yes.** Touches the EXTINT/TIM-TM2 path that TIME-SYNC Part A reuses. | `audio.c/h`, `start_control.c`, `app_conf.h` |
+| `541bbeb` | printf float option | Yes (build) | `.cproject` |
+| `7b57cc8` | Mode-update task marked as using HCI | Yes (harmless) | `app_conf.h` |
+| `bdab843`, `0a734b4`, `b11e597` | Deployment keys, firmware-download docs | Yes (docs/keys only) | `Deploy/`, `Docs/firmware.md` |
+| `c17506a`, `4fd8d08` | Scan for ENGO 3 as well as ENGO 2, fix ENGO 3 connect | Neutral | `app_ble.c` (~30 lines) |
+| `98f15bb` | ActiveLook "altitude at destination" (AltW) | Neutral | `activelook*.c`, `config.c/h`, `active_control.c` |
+
+**ActiveLook does not use BLE unless enabled.** Central scanning and connecting
+only start when `al_mode != 0`
+([active_mode.c](../FlySight/active_mode.c) lines 93 and 234). The ENGO
+commits are small and stay inert with `al_mode = 0`. They don't affect our
+sensor streams or the divider budget.
+
+**Recommendation:** merge all of `upstream/develop` rather than cherry-picking.
+Skipping commits makes every future upstream merge harder, and the parts we
+don't use cost nothing at runtime. (If you still want them out, add a
+compile-time `#define FS_ACTIVELOOK_ENABLE 0` later. That is a separate
+change.)
+
+### 1.2 Expected conflicts (from `git merge-tree`)
+
+- `.cproject`: our include/lib paths for MotionFX vs. the printf-float flag.
+- `Core/Inc/app_conf.h`: our task IDs / GATT attribute counts vs. new tasks
+  (countdown, HCI classification).
+- `FlySight/config.c`: our config keys vs. the AltW keys.
+- `FlySight/start_mode.c`: our edits vs. the sensor-timer start/stop.
+
+Everything else auto-merges, including `log.c`, `audio.c` and `start_control.c`.
+
+### 1.3 Steps
+
+1. On `developfusion`: `git merge upstream/develop`, then resolve the 4 conflicts.
+2. Build (Debug and the bootloader layout) and check size.
+3. Bench test: logging session, folder renamed to `YY-MM-DD/HH-MM-SS`,
+   BLE sensor streams + dividers, start pistol, USB mount.
+
+---
+
+## 2. Phase 2 — Correctness fixes (on `developfusion`, upstream-friendly commits)
+
+Keep each fix in its own commit, based only on upstream code where possible, so
+it can be offered upstream as a PR.
+
+### 2.1 Gyro full-scale bug (**confirmed by datasheet; affects upstream too**)
+
+[imu.c](../FlySight/imu.c) converts raw gyro as
+`raw × FS × 1000 / 32768` (mdps). That assumes ±FS maps exactly onto ±32768.
+The LSM6DSO datasheet sensitivity is different:
+
+| FS | Datasheet sensitivity | Real span (× 32768) | Ratio |
+|---|---|---|---|
+| ±125 | 4.375 mdps/LSB | 143.4 dps | 1.1469 |
+| ±250 | 8.75 mdps/LSB | 286.7 dps | 1.1469 |
+| ±500 | 17.5 mdps/LSB | 573.4 dps | 1.1469 |
+| ±1000 | 35 mdps/LSB | 1146.9 dps | 1.1469 |
+| ±2000 | 70 mdps/LSB | 2293.8 dps | 1.1469 |
+
+So logged gyro is **low by a factor of 1.1469 on every range**. This matches
+`sensor_fusion_viewer`'s measurements:
+- per-axis flip fit `[1.131, 1.132, 1.142]`
+- slow and fast 360° Z spins 1.150 / 1.130
+- the conclusion "a constant ~1.14, not rate dependent"
+  (`sensor_fusion_viewer/GPS-VELOCITY-AIDED-ESKF-PLAN.md` §Stage A)
+
+It also explains why the MotionFX quaternion's body rate looked 5–9% higher
+than the logged gyro: MotionFX's own gyro-gain learning partly compensated.
+
+Accel is fine: 0.061 mg/LSB × 32768 = 1.999 g at ±2 g. Check the other ranges
+against the datasheet when making the fix: 0.122 / 0.244 / 0.488 mg/LSB.
+
+Upstream has the identical code, so this affects **all FlySight 2 gyro data**,
+not just the "new firmware".
+
+Fix:
+- Use the datasheet sensitivity directly:
+  `gyroFactor_num/den` such that `mdps = raw × 875 / 100` (250 dps), etc.
+- Keep the `wx/wy/wz` units (deg/s × 1000). No format change.
+- Consider the same table approach for accel so both are explicit.
+
+**Consumer impact:** Polar and `sensor_fusion_viewer` currently apply
+`gyroScale = 1.14` automatically **when device quaternions are present**
+(`DEVICE_QUAT_GYRO_SCALE`, `NEW_FIRMWARE_GYRO_SCALE`). After the fix, that
+heuristic double-scales. Phase 4 also removes the quaternion from `$IMU`, which
+changes the heuristic again. Firmware must announce the fix explicitly:
+- add a header line (`$VAR,GYRO_SCALE,1` or a firmware version check)
+- consumers apply 1.1469 only when it is absent
+- use 1.1469 (theory) instead of 1.14 (fit) for legacy files
+
+### 2.2 Time sync — [TIME-SYNC.md](TIME-SYNC.md)
+
+Implement the plan in that document:
+- **Part B** (keeps the `$TIME` format and fixes existing consumers):
+  - B1: timestamp the PPS edge on EXTI entry, EXTI3 priority 2 → 1, make
+    `FS_SensorTime_GetTicks()` safe with a pending TIM2 overflow (latent
+    2³² µs bug for every ISR timestamp).
+  - B2: label each edge from the PVT UTC time, not from TIM-TP arrival order.
+    TIM-TP becomes a diagnostic only.
+- **Part A** (new reference record): `$TMRK` from an MCU-driven `GNSS_EXTINT`
+  edge and `UBX-TIM-TM2`.
+  - **Rebase on upstream `80fe307` first.** It changes the start-pistol
+    time-mark handling ("only accept the time mark raised for the start
+    tone"). Time marks and start mode are mutually exclusive by mode, but the
+    TM2 handler is shared, so it must route by mode/outstanding-mark.
+- Add `Scripts/check_time_sync.py` (TIME-SYNC §5).
+
+### 2.3 IMU / sensor latency and sampling audit
+
+Read-only audit first, then small fixes:
+
+- **IMU timestamp path:** `FS_IMU_Read` reads `FS_SensorTime_GetTicks()` in
+  the INT1 EXTI at priority 2 ([imu.c](../FlySight/imu.c) `imuData.time`).
+  Measure ISR entry latency, and move the read to the very top of the IRQ
+  handler, the same as TIME-SYNC B1.
+- **LSM6DSO group delay** per configured ODR / LPF setting (CTRL1_XL,
+  CTRL6_C/CTRL8_XL). Document it as a fixed offset per ODR, or log it in
+  the header.
+- **Sample loss / overrun:** count `IMU data overrun` events and look for
+  timestamp gaps vs the nominal ODR across a long, BLE-heavy session.
+  Check the `$IMU` interval jitter histogram.
+- **Accel/gyro ODR coherence:** make sure both run at the same ODR when
+  fusion is on, so each sample pair is from the same instant.
+- **Other sensors** (baro, hum, mag): note how each is timestamped
+  (DRDY vs. poll) and the worst-case age.
+- **Logging/BLE pressure:** check that the SD batch writer and the BLE TX
+  queue don't stall the IMU read path. Reuse `Tests/BLE_Stress_Test.md` and
+  `Tests/calc_ble_dividers.py`.
+
+Output: a short `Docs/SENSOR-LATENCY.md` with measured numbers plus any fixes.
+
+---
+
+## 3. Phase 3 — Branching
+
+```
+upstream/develop ──merge──► developfusion ──(fixes §2)──► develop (fast-forward)
+                                                            │
+                                                            └──► developESKF
+```
+
+1. When Phase 2 is merged on `developfusion`, fast-forward `develop` to it
+   and push.
+2. `git switch -c developESKF develop`.
+3. Keep `developfusion` as the MotionFX reference build for A/B comparisons.
+
+---
+
+## 4. Phase 4 — `developESKF`
+
+### 4.1 Remove
+
+| Item | Where | Notes |
+|---|---|---|
+| ST MotionFX | `Middlewares/ST/STM32_MotionFX_Library` (50 KB `.a`), [fusion_integration.c/h](../FlySight/fusion_integration.c) | Replaced by the ESKF. |
+| ST MotionMC | `Middlewares/ST/STM32_MotionMC_Library` | Check whether it's linked; remove. |
+| MagCal | [mag_cal.c/h](../FlySight/mag_cal.c), the `SD_CMD_GET_MAG_CAL (0x34)` BLE command, `Scripts/read_magcal.py`, `Scripts/mfx_query.py`, `Docs/mag_cal.md`, `Docs/motionfx_init.md` | Mag cal moves to post-processing. The ESKF starts without mag (as in the viewer). |
+| xio `Fusion` | `Middlewares/Third_Party/Fusion` | Only `#include "Fusion.h"` in `fusion_integration.h`; no calls. Dead code. |
+| Quaternion in `$IMU` | `$COL,IMU,…,q_w,q_x,q_y,q_z`, `FS_IMU_Data_t.q_*`, `GYRO_BLE_BIT_QUATERNION` | Moves to its own record and characteristic (4.3). |
+| `.cproject` lib/include entries | | For MotionFX/MotionMC/Fusion. |
+
+Keep: `$MAG` raw logging and `mag_ble`. Raw mag is still useful offline.
+
+### 4.2 Add — on-device ESKF
+
+- Port the ESKF already validated in `sensor_fusion_viewer` / Polar:
+  - nominal state: attitude quaternion, velocity, position, gyro bias,
+    accel bias
+  - 15-state error covariance
+  - GNSS velocity/position updates
+  - NIS gating
+  - Single-precision `float`, CM4F FPU. No dynamic allocation.
+- Inputs: corrected gyro (§2.1), accel, GNSS PVT, aligned by the sensor-clock
+  timestamps from §2.2–2.3. Apply the measured GNSS velocity lag (~30–40 ms)
+  as a configurable shift.
+- Rate: propagate at the IMU ODR (or a decimated sub-rate), update at the
+  GNSS rate. Check the CPU budget with the ODR at its maximum.
+- Config keys (CONFIG.TXT): enable, output rate, process noise, GNSS lag.
+  Leave out tuning knobs that aren't needed.
+- Unit tests (`Tests/`): replay a SENSOR.CSV + TRACK.CSV through the C ESKF
+  on the host. Compare with the viewer's TypeScript ESKF within a tolerance
+  (parity test, like `polar-visualizer/src/tests/eskf-parity.test.ts`).
+
+### 4.3 Output format
+
+**SENSOR.CSV**: a new record, written at the configured attitude rate:
+
+```
+$COL,ATT,time,q_w,q_x,q_y,q_z
+$UNIT,ATT,s,,,,
+$ATT,583.123456,0.70711,0.00000,0.00000,0.70711
+```
+
+- `time` is the sensor-clock timestamp of the IMU sample the state refers to
+  (see §5.1).
+- `$IMU` goes back to the upstream column set:
+  `time,wx,wy,wz,ax,ay,az,temperature`.
+- Together with `$TMRK` / `$TIME` (§2.2), every record maps to UTC.
+
+**BLE**: a new `SD_ATTITUDE_MEASUREMENT` characteristic in the Sensor Data
+service. Use the same pattern as the others: mask byte + time + fields, with
+its own divider.
+- Add it to the existing divider/budget algorithm (`sensor_odr.h`,
+  `Tests/calc_ble_dividers.py`, `Docs/ble.md`).
+- GATT cost: +3 attributes (decl, value, CCCD).
+  - Raise `CFG_BLE_NUM_GATT_ATTRIBUTES` (71 now) and
+    `CFG_BLE_ATT_VALUE_ARRAY_SIZE` (1385 now) in `app_conf.h`.
+  - Check against the CPU2 stack limits.
+- Remove `GYRO_BLE_BIT_QUATERNION` (0x10) from the gyro packet. Leave the bit
+  reserved so old clients don't misparse.
+
+**Do not change:** the other sensor characteristics, the masks, dividers, or
+the budgeting algorithm.
+
+### 4.4 Consumers to update after Phase 4
+
+- Polar / sensor_fusion_viewer:
+  - parse `$ATT`
+  - drop the "quaternions in `$IMU`" ⇒ gyroScale 1.14 heuristic (§2.1)
+  - prefer `$TMRK`
+- BLE clients: subscribe to the attitude characteristic.
+
+---
+
+## 5. Decisions (2026-12-05)
+
+1. **Merge all of `upstream/develop`**, including ENGO 3 / AltW.
+2. **Gyro fix marker:** a `$VAR` header line in SENSOR.CSV.
+3. **`$ATT` is quaternion only:** `time,q_w,q_x,q_y,q_z`.
+4. **ESKF output rate** is a new CONFIG.TXT option, like the other sensor
+   rates. The default is 60 Hz.
+   - The BLE attitude characteristic gets its own divider in the existing
+     budget.
+   - Review the BLE budget calculation once all streams are in.
+5. **The IMU timestamp fix ships with TIME-SYNC B1.**
+6. **Upstream PRs:** offer gyro scale and the timestamp fixes after bench
+   testing, once discussed with the repo owner.
+
+### 5.1 ESKF timing model (the reason for doing this on-device)
+
+The post-processing ESKFs suffered from timing problems in the reconstructed
+data stream. On the device, the filter must follow the way the samples are
+actually taken:
+
+- **One IMU sample = one instant.**
+  - The LSM6DSO's accel and gyro run on the same ODR clock. One INT1
+    data-ready triggers one burst read of both, which gets one sensor-clock
+    timestamp.
+  - The ESKF propagates once per sample with `dt` from consecutive sample
+    timestamps (not the nominal ODR).
+  - Accel and gyro must run at the same ODR when the ESKF is on.
+  - The per-ODR filter group delays of accel and gyro are constants from the
+    latency audit (§2.3). If they differ, document them; don't resample.
+- **The timestamp is taken at the start of the IRQ** (§2.2 B1 / §2.3), so its
+  jitter is bounded and doesn't depend on load.
+- **GNSS updates are applied at their true epoch.**
+  - Convert the PVT epoch to sensor time through the fixed time sync
+    (`$TIME` / `$TMRK`), then subtract the configured velocity lag.
+  - Apply the update at the IMU step that brackets that time. Don't use the
+    time the UART message arrived.
+- **Output is decimated, not interpolated.**
+  - The 60 Hz output schedule selects the first propagated state at or after
+    each output tick.
+  - That state is logged with the timestamp of **its own IMU sample**. The
+    output spacing therefore jitters by up to one IMU period (e.g. ≤ 4.8 ms at
+    208 Hz), but every `$ATT` time is exact.
+  - This is the "sample the ESKF output at an arbitrary time" model, with the
+    time always being a real sample instant.
+  - The same state feeds the BLE attitude characteristic. Its divider counts
+    `$ATT` outputs.
+- `float` (single precision) is enough on-device. Each step uses a short
+  measured `dt`, so precision is not lost to long absolute timestamps. Keep
+  absolute time in the 64-bit µs sensor clock and use `float` only for
+  relative `dt`.
