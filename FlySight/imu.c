@@ -103,6 +103,7 @@ static volatile bool enableLoggingCb = false;
 static volatile bool overrunPending = false;
 
 static volatile uint64_t int1Ticks;	// Sensor time captured at INT1 EXTI entry
+static volatile bool int1Captured;	// int1Ticks belongs to the edge being handled
 static uint64_t readTicks;			// Timestamp of the sample being read (valid while busy)
 
 typedef enum {
@@ -406,10 +407,20 @@ void FS_IMU_Stop(void)
 void FS_IMU_CaptureTime(void)
 {
 	int1Ticks = FS_SensorTime_GetTicks();
+	int1Captured = true;
 }
 
 void FS_IMU_Read(void)
 {
+	/* EXTI9_5 is shared with MAG_INT and CHG_STAT. If INT1 rose after the
+	 * entry check (e.g. while the mag read was being started), no capture
+	 * was taken for this edge, so take it now. */
+	if (!int1Captured)
+	{
+		int1Ticks = FS_SensorTime_GetTicks();
+	}
+	int1Captured = false;
+
 	if (imuState != IMU_STATE_ACTIVE)
 	{
 		return;
