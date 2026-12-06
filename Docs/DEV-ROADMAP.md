@@ -164,9 +164,16 @@ Implement the plan in that document:
       no fix). 9 edges about 294 ms early fell inside the 400 ms latency
       window and were labelled; when the pulse locked, second 1253 was
       labelled twice.
-      - An edge is now labelled only if TIM-TP arrived within 2.5 s of it.
-        The receiver starts TIM-TP exactly at the first locked edge (seen
-        in both 12-06 recordings).
+      - An edge is now labelled only if a TIM-TP was parsed *before* it,
+        within 2.5 s. Each TIM-TP describes the next pulse. In steady state
+        it arrives ~50 ms before that pulse, or sometimes just after the
+        previous one. The first TIM-TP arrives just after the last unlocked
+        edge. The last two TIM-TP times are kept, because the next one may
+        be parsed before an edge is labelled.
+      - Bench 12-06 00:54 (`af4ea4d`, which allowed TIM-TP up to 2.5 s
+        after the edge): 6 unlocked edges skipped. One edge 9 ms off was
+        still labelled, and the backstop rejected the next edge. That
+        pass-through is closed by the before-edge rule.
       - Backstop: each label must agree with the tick spacing to the
         previous labelled edge (1 ms + 200 ppm). If it doesn't, the edge
         is rejected and the chain restarts.

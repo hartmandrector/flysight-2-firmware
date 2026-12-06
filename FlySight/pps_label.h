@@ -65,8 +65,10 @@
 /* Before the receiver has GNSS time it still outputs a time pulse, but from
  * its free-running clock at an arbitrary phase, while NAV-PVT may already
  * report valid (RTC) time. That offset is indistinguishable from delivery
- * latency above. The receiver only outputs TIM-TP once the pulse is locked,
- * so an edge is labelled only if TIM-TP was seen this close to it. */
+ * latency above. The receiver only outputs TIM-TP once the pulse is locked.
+ * Each TIM-TP describes the next pulse and is sent just after the current
+ * one, so an edge is labelled only if a TIM-TP was parsed before it, within
+ * this age. The first TIM-TP follows the last unlocked edge. */
 #define PPS_TP_MAX_AGE_US          2500000LL
 
 /* Consecutive labelled edges must be as far apart in sensor time as their
@@ -115,12 +117,17 @@ static inline FS_PPS_LabelResult_t FS_PPS_Label(int64_t pvtUtcMs, uint64_t pvtTi
 	return PPS_LABEL_OK;
 }
 
-/* Time pulse locked: TIM-TP received (tpSeen) near the edge */
-static inline bool FS_PPS_Locked(bool tpSeen, uint64_t tpTicks, uint64_t edgeTicks)
+/* Time pulse locked: one of the last two TIM-TP messages (tpCount received
+ * so far, newest first) was parsed before the edge, recently enough. Two are
+ * kept because the next TIM-TP may be parsed before this edge is labelled. */
+static inline bool FS_PPS_Locked(uint32_t tpCount, const uint64_t tpTicks[2], uint64_t edgeTicks)
 {
-	int64_t ageUs = (int64_t) (edgeTicks - tpTicks);
-
-	return tpSeen && (ageUs <= PPS_TP_MAX_AGE_US) && (ageUs >= -PPS_TP_MAX_AGE_US);
+	for (uint32_t i = 0; (i < 2) && (i < tpCount); i++)
+	{
+		int64_t ageUs = (int64_t) (edgeTicks - tpTicks[i]);
+		if ((ageUs >= 0) && (ageUs <= PPS_TP_MAX_AGE_US)) return true;
+	}
+	return false;
 }
 
 /* Label consistent with the previous labelled edge (catches phase jumps) */
