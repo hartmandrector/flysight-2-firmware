@@ -413,16 +413,31 @@ Timestamp semantics:
         *   UUID: `0000000D-8e22-4541-9d4c-21edae82ed19`
         *   Properties: **Read, Notify**
         *   Permissions: Encrypted Read/Write required.
-        *   Usage: Streams the on-device ESKF attitude (the same outputs as the `$ATT` records in SENSOR.CSV, at `Att_Rate` Hz divided by `BLE_Att_Divider`). Updates only in Active Mode with `Enable_Fusion: 1`. A read returns the latest output.
+        *   Usage: Streams the on-device ESKF attitude (the same outputs as the `$ATT` records in SENSOR.CSV, at `Att_Rate` Hz divided by `BLE_Att_Divider`). Updates only in Active Mode with `Enable_Fusion: 1` and `Enable_IMU: 1`. With fusion off, no attitude packets are sent (unlike the old gyro-packet quaternion, which sent identity). A read returns the latest output.
         *   Max Length: 13 bytes (`SizeSd_Att_Measurement`). Variable length.
         *   **Data Format (Little Endian):**
             *   Byte 0: `mask` (uint8). Bitmask indicating which fields are present.
                 *   `0x80` (`ATT_BLE_BIT_TIME`): Timestamp included.
                 *   `0x40` (`ATT_BLE_BIT_QUATERNION`): Quaternion included.
-            *   If `ATT_BLE_BIT_TIME` set: `time` (uint32_t). Sensor time in ms of the IMU sample the attitude belongs to. (4 bytes)
-            *   If `ATT_BLE_BIT_QUATERNION` set: `q_w`, `q_x`, `q_y`, `q_z` (int16_t each). Quaternion component × 10000. (8 bytes)
-        *   **Frame:** body-to-navigation, navigation frame **North-West-Up**, body frame = the IMU axes of `$IMU`. Identity means body x North, y West, z Up. Before the heading is aligned from GNSS (see EVENT.CSV), heading is relative to the attitude at power-on.
-        *   Default Mask: `0xC0` (all fields enabled).
+            *   If `ATT_BLE_BIT_TIME` set: `time` (uint32_t). Sensor time in ms of the IMU sample the attitude belongs to: the same time base as the `time` field of the accel/gyro packets, so attitude can be matched to IMU samples. (4 bytes)
+            *   If `ATT_BLE_BIT_QUATERNION` set: `q_w`, `q_x`, `q_y`, `q_z` (int16_t each). Quaternion component × 10000, rounded (`$ATT` keeps × 100000). Divide by 10000 and renormalize; `q` and `-q` are the same attitude. (8 bytes)
+        *   **Frame:** `q` rotates body-frame vectors into the navigation frame: `v_nav = q ⊗ v_body ⊗ q*`. The navigation frame is **North-West-Up (NWU)**. The body frame is the IMU axes of `$IMU` and the accel/gyro packets. Identity (1, 0, 0, 0) means body x points North, y West and z Up.
+        *   **Heading:**
+            *   Until the ESKF aligns heading from GNSS, heading is relative: tilt (roll/pitch) is absolute, but yaw starts at an arbitrary value at power-on and drifts slowly with gyro bias. No magnetometer is used.
+            *   Alignment needs about 20 s of real GNSS-measured acceleration, which in practice happens during the climb to exit or at exit.
+            *   On alignment, yaw **steps once** to true heading. The step is logged in EVENT.CSV as "ESKF: heading aligned, rotated N deg".
+            *   After 10 s without GNSS updates the filter falls back to relative heading. It can step again when it re-aligns.
+            *   Clients that render a view (VR) should tolerate a single yaw step, or re-center on it.
+        *   **Rate and bandwidth:**
+            *   Outputs are produced at `Att_Rate` Hz (default 60) and decimated by the attitude divider (`sensor_id` 5).
+            *   `BLE_Att_Divider: 0` (default) auto-calculates the divider within the shared ~1500 B/s budget, alongside the other sensors at 13 bytes per packet. With GNSS at high rates this can leave only a few Hz for attitude.
+            *   For VR use, set `BLE_Att_Divider: 1` in config.txt or with `SD_CMD_SET_BLE_DIVIDER`. Use `SD_CMD_GET_BLE_DIVIDER` / `SD_CMD_GET_BLE_BUDGET` to confirm the result.
+        *   Default Mask: `0xC0` (all fields enabled). Not configurable over BLE.
+        *   **Migrating from the old gyro-packet quaternion** (firmware with MotionFX, `GYRO_BLE_BIT_QUATERNION` `0x10`):
+            *   Subscribe to this characteristic instead of reading the quaternion from `SD_GYRO_Measurement`. The gyro packet no longer carries it, and its max length is now 20 bytes.
+            *   The int16 × 10000 encoding is unchanged, and so is the body frame (IMU axes). The navigation frame changed from ENU to NWU.
+            *   To keep ENU, pre-multiply by a +90° rotation about Up: `q_enu = (√½, 0, 0, √½) ⊗ q_nwu`.
+            *   The heading reference changed from magnetic (MotionFX) to GNSS-aligned or relative, as described above.
 
 ### 3. Starter_Pistol Service
 
@@ -546,6 +561,7 @@ FlySight 2 also implements standard BLE services:
     *   **Default Masks:** Most sensors enable all fields by default (time, sensor data, temperature).
 *   **Coordinate Frames:**
     *   **IMU (Accelerometer/Gyroscope):** Uses the device's physical coordinate system. Refer to hardware documentation for axis orientation.
+    *   **Attitude (`SD_ATT_Measurement`):** body (IMU axes) to North-West-Up. See the characteristic for heading behaviour and ENU conversion.
     *   **GNSS:** Standard WGS84 coordinate system (latitude/longitude in degrees × 10⁷, altitude in mm).
 *   **Data Type Precision:**
     *   **Accelerometer:** int32_t, g × 100000 (e.g., 1g = 100000, 9.81m/s² = 100000)
@@ -553,6 +569,7 @@ FlySight 2 also implements standard BLE services:
     *   **Magnetometer:** int16_t, mGauss (milligauss)
     *   **Barometer:** int32_t, Pa × 100
     *   **Humidity:** uint16_t, % × 10 (e.g., 45.3% = 453)
+    *   **Attitude quaternion:** int16_t, component × 10000 (1.0 = 10000)
     *   **Temperature:** int16_t, sensor-dependent scaling
     *   **Temperature (Baro/Accel/Gyro):** °C × 100 (e.g., 25.5°C = 2550)
     *   **Temperature (Hum/Mag):** °C × 10 (e.g., 25.5°C = 255)
@@ -575,8 +592,9 @@ FlySight 2 also implements standard BLE services:
 | Baro Measurement        | `SD_BARO_Measurement`     | `00000008-8e22-4541-9d4c-21edae82ed19`       | Sensor_Data        | Read, Notify           | 12 (Var)           |
 | Humidity Measurement    | `SD_HUM_Measurement`      | `0000000C-8e22-4541-9d4c-21edae82ed19`       | Sensor_Data        | Read, Notify           | 12 (Var)           |
 | Accel Measurement       | `SD_ACCEL_Measurement`    | `00000009-8e22-4541-9d4c-21edae82ed19`       | Sensor_Data        | Read, Notify           | 20 (Var)           |
-| Gyro Measurement        | `SD_GYRO_Measurement`     | `0000000A-8e22-4541-9d4c-21edae82ed19`       | Sensor_Data        | Read, Notify           | 28 (Var)           |
+| Gyro Measurement        | `SD_GYRO_Measurement`     | `0000000A-8e22-4541-9d4c-21edae82ed19`       | Sensor_Data        | Read, Notify           | 20 (Var)           |
 | Mag Measurement         | `SD_MAG_Measurement`      | `0000000B-8e22-4541-9d4c-21edae82ed19`       | Sensor_Data        | Read, Notify           | 14 (Var)           |
+| Attitude Measurement    | `SD_ATT_Measurement`      | `0000000D-8e22-4541-9d4c-21edae82ed19`       | Sensor_Data        | Read, Notify           | 13 (Var)           |
 | Starter Pistol Service  |                           | `00000002-cc7a-482a-984a-7f2ed5b3e58f`       | Starter_Pistol     |                        | N/A                |
 | Starter Pistol Control  | `SP_Control_Point`        | `00000003-8e22-4541-9d4c-21edae82ed19`       | Starter_Pistol     | Write, Indicate        | 20 (Var)           |
 | Starter Pistol Result   | `SP_Result`               | `00000004-8e22-4541-9d4c-21edae82ed19`       | Starter_Pistol     | Read, Indicate         | 9 (Const)          |
