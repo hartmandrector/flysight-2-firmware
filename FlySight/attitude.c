@@ -71,7 +71,7 @@
 #define LEVEL_SAMPLES        50
 #define MAX_IMU_GAP_US       250000
 
-#define GRAVITY_INTERVAL_US  40000
+#define GRAVITY_INTERVAL_US  100000
 #define GRAVITY_FORCE_GATE   (0.05f * ESKF_GRAVITY)
 #define GRAVITY_RATE_GATE    (30.0f * DEG2RAD)
 #define GRAVITY_SIGMA        0.5f     // m/s^2
@@ -94,6 +94,7 @@
 #define GNSS_MAX_REJECTS     20
 
 #define HEALTH_INTERVAL_US   1000000
+#define COV_INTERVAL_S       0.02f    // Covariance propagation window
 
 typedef struct { uint64_t time; int32_t w[3]; int32_t a[3]; } ImuSample_t;
 typedef struct { uint64_t epoch; float v[3]; float sigma; } GnssMeas_t;
@@ -111,6 +112,7 @@ static GnssMeas_t gnssQueue[GNSS_QUEUE_LEN];
 static volatile uint32_t gnssWr, gnssRd;
 
 static FS_ESKF_State_t st;
+static FS_ESKF_CovWindow_t covWin;
 static FS_ESKF_Noise_t noise;
 static Mode_t mode;
 static bool aligned;
@@ -139,6 +141,7 @@ static uint64_t gnssAccelTime;   // Epoch it refers to
 static uint32_t imuOverflow, gnssOverflow, samples, outputs;
 static uint32_t gnssAccepted, gnssRejected, gnssStale, resets, alignments;
 static uint32_t maxTaskUs;
+static uint64_t busyUs, firstTime;
 static float nisSum;
 
 /* ------------------------------------------------------------------------ */
@@ -184,6 +187,18 @@ static void decoupleVelocity(float sigmaP, float sigmaV)
 		}
 		st.P[i * ESKF_N + i] = (i < 3) ? sigmaP * sigmaP : sigmaV * sigmaV;
 	}
+}
+
+/* Brings the covariance up to the current sample (needed before updates). */
+static bool flushCovariance(void)
+{
+	if (!FS_ESKF_PropagateCovariance(&st, &covWin, &noise))
+	{
+		reset("covariance not finite");
+		return false;
+	}
+	if (mode == MODE_AHRS) decoupleVelocity(1.0f, 1.0f);
+	return true;
 }
 
 static void histPush(uint64_t time, const float v[3])
@@ -253,6 +268,7 @@ static void startAhrs(void)
 		return;
 	}
 	for (int i = 0; i < ESKF_N; i++) st.P[i * ESKF_N + i] = sig[i] * sig[i];
+	FS_ESKF_CovWindowReset(&st, &covWin);
 
 	mode = MODE_AHRS;
 	aligned = false;
@@ -330,6 +346,7 @@ static void alignHeading(const GnssMeas_t *m)
 	{
 		const float psi = atan2f(alignIm, alignRe);
 		FS_ESKF_RotateYaw(&st, psi);
+		FS_ESKF_CovWindowReset(&st, &covWin);
 		aligned = true;
 		++alignments;
 		FS_Log_WriteEvent("ESKF: heading aligned, rotated %ld deg (%lu windows, consistency %lu%%)",
@@ -385,6 +402,7 @@ static void velocityUpdate(const GnssMeas_t *m)
 static void handleGnss(const GnssMeas_t *m)
 {
 	if (mode == MODE_LEVEL) return;
+	if (!flushCovariance()) return;
 
 	if (mode == MODE_AHRS)
 	{
@@ -452,7 +470,7 @@ static void handleImu(const ImuSample_t *s)
 		{
 			reset("IMU sample gap");
 		}
-		else if (!FS_ESKF_Propagate(&st, lastG, lastF, g, f, (float) (s->time - lastTime) * 1e-6f, &noise))
+		else if (!FS_ESKF_PropagateNominal(&st, lastG, lastF, g, f, (float) (s->time - lastTime) * 1e-6f, &covWin))
 		{
 			reset("propagation not finite");
 		}
@@ -470,9 +488,10 @@ static void handleImu(const ImuSample_t *s)
 		return;
 	}
 
+	if ((covWin.dt >= COV_INTERVAL_S) && !flushCovariance()) return;
+
 	if (mode == MODE_AHRS)
 	{
-		decoupleVelocity(1.0f, 1.0f);
 		if (s->time >= nextGravity)
 		{
 			const bool gnssAccelerating = (s->time - gnssAccelTime < GNSS_ACCEL_VALID_US)
@@ -482,6 +501,7 @@ static void handleImu(const ImuSample_t *s)
 					&& (fabsf(norm3(f) - ESKF_GRAVITY) < GRAVITY_FORCE_GATE)
 					&& (norm3(g) < GRAVITY_RATE_GATE))
 			{
+				if (!flushCovariance()) return;
 				(void) FS_ESKF_UpdateGravity(&st, f, GRAVITY_SIGMA, 1e4f, NULL);
 			}
 		}
@@ -540,7 +560,9 @@ static void FS_Attitude_Task(void)
 		UTIL_SEQ_SetTask(1<<CFG_TASK_FS_ATTITUDE_ID, CFG_SCH_PRIO_1);
 	}
 
-	maxTaskUs = MAX(maxTaskUs, (uint32_t) (FS_SensorTime_GetTicks() - t0));
+	const uint32_t taskUs = (uint32_t) (FS_SensorTime_GetTicks() - t0);
+	maxTaskUs = MAX(maxTaskUs, taskUs);
+	busyUs += taskUs;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -635,6 +657,8 @@ void FS_Attitude_Start(void)
 	imuOverflow = gnssOverflow = samples = outputs = 0;
 	gnssAccepted = gnssRejected = gnssStale = resets = alignments = 0;
 	maxTaskUs = 0;
+	busyUs = 0;
+	firstTime = FS_SensorTime_GetTicks();
 	lastTime = 0;
 	gnssAccel = 0.0f;
 	gnssAccelTime = 0;
@@ -660,7 +684,9 @@ void FS_Attitude_Stop(void)
 			gnssAccepted, gnssRejected, gnssStale,
 			(uint32_t) (gnssAccepted ? (nisSum / (float) gnssAccepted * 100.0f) : 0.0f));
 	FS_Log_WriteEvent("ESKF: queue overflows IMU %lu, GNSS %lu", imuOverflow, gnssOverflow);
-	FS_Log_WriteEvent("ESKF: %lu us maximum task time", maxTaskUs);
+	FS_Log_WriteEvent("ESKF: %lu us maximum task time, CPU %lu.%lu%%", maxTaskUs,
+			(uint32_t) (busyUs * 100 / MAX(FS_SensorTime_GetTicks() - firstTime, 1)),
+			(uint32_t) (busyUs * 1000 / MAX(FS_SensorTime_GetTicks() - firstTime, 1) % 10));
 }
 
 __weak void FS_Attitude_DataReady_Callback(const FS_Attitude_Data_t *att)

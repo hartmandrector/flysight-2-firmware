@@ -351,6 +351,30 @@ Keep: `$MAG` raw logging and `mag_ble`. Raw mag is still useful offline.
   - Mean NIS 2.2 / 2.7. No resets or rejected updates.
   - Heading is aligned at exit.
 - **Size:** flash 306.9 KB, RAM (bss) 107.4 KB.
+- **First bench run (12-05 23:49, Debug `-O0`): CPU overload.**
+  - One propagation took ~8.6 ms per sample. 8,921 of ~26,000 IMU samples
+    were dropped from the queue, and the log/GNSS/audio tasks were starved
+    (gaps up to 179 ms, audio buffer full).
+  - Fixed:
+    - `eskf.c` is compiled `-O2` by pragma, including in Debug builds.
+    - The zero-skipping sandwich product A·(A·M)ᵀ is used for Φ·P·Φᵀ and
+      the Joseph and reset products.
+    - No newlib-nano `memset` (it writes one byte at a time; it was 34% of
+      the time).
+    - The covariance is propagated over 20 ms windows; the nominal state is
+      still propagated every sample.
+    - The gravity update now runs at 10 Hz.
+  - Cortex-M4 instruction counts from emulating the target build (unicorn,
+    calibrated at ~1.6 cycles/instruction against this run):
+
+    | Operation | Instructions | Rate |
+    |---|---|---|
+    | Nominal step | 666 | every sample |
+    | Covariance window | ~55k | 50 Hz |
+    | Gravity update | 64k | 10 Hz |
+    | Velocity update | 55k | 20 Hz |
+
+    Estimated ~6–10% CPU. EVENT.CSV now reports the measured ESKF CPU share.
 - **Still to do on the bench:**
   - CPU (`maximum task time` in EVENT.CSV)
   - IMU queue overflows at the configured ODR

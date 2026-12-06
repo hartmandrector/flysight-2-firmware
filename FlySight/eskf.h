@@ -81,12 +81,35 @@ void FS_ESKF_RotateYaw(FS_ESKF_State_t *s, float yaw);
 /*
  * One prediction step over dt from bias-uncorrected IMU samples at both ends
  * (gyro rad/s, specific force m/s^2). Returns false if the result is not
- * finite.
+ * finite. Equivalent to PropagateNominal + PropagateCovariance over a
+ * one-sample window.
  */
 bool FS_ESKF_Propagate(FS_ESKF_State_t *s,
 		const float g0[3], const float f0[3],
 		const float g1[3], const float f1[3],
 		float dt, const FS_ESKF_Noise_t *noise);
+
+/*
+ * Split propagation: the nominal state every IMU sample, the covariance
+ * over a window of samples (linearized at the window midpoint with the
+ * window's mean bias-corrected rate and specific force). The covariance must
+ * be brought up to date (PropagateCovariance) before any update.
+ */
+typedef struct
+{
+	float q0[4];   // Attitude at the window start
+	float w[3];    // Sum of bias-corrected rate * dt (rad)
+	float f[3];    // Sum of bias-corrected specific force * dt (m/s)
+	float dt;      // Window length (s)
+} FS_ESKF_CovWindow_t;
+
+void FS_ESKF_CovWindowReset(const FS_ESKF_State_t *s, FS_ESKF_CovWindow_t *w);
+bool FS_ESKF_PropagateNominal(FS_ESKF_State_t *s,
+		const float g0[3], const float f0[3],
+		const float g1[3], const float f1[3],
+		float dt, FS_ESKF_CovWindow_t *w);
+bool FS_ESKF_PropagateCovariance(FS_ESKF_State_t *s, FS_ESKF_CovWindow_t *w,
+		const FS_ESKF_Noise_t *noise);
 
 /*
  * Velocity measurement z (NWU m/s) with covariance R (3x3). The innovation is

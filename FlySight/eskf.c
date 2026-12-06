@@ -26,6 +26,13 @@
 
 #include "eskf.h"
 
+/* This file runs every IMU sample; keep it optimized even in Debug builds
+ * (at -O0 one propagation took ~8 ms on the device). Zeroing loops must not
+ * become memset calls: newlib-nano's memset writes one byte at a time. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize ("O2", "no-tree-loop-distribute-patterns")
+#endif
+
 #define N ESKF_N
 
 /* Work matrices are static: the main stack is only 1 KB. Not reentrant. */
@@ -33,6 +40,7 @@ static float s_A[N * N];
 static float s_B[N * N];
 static float s_C[N * N];
 static float s_Q[N * N];
+static float s_T[N * N];
 
 /* ------------------------------------------------------------------------
  * Small vector / matrix helpers
@@ -73,39 +81,55 @@ static void setIdentityBlock(float *m, int cols, int row, int col, float scale)
 			m[(row + r) * cols + col + c] = (r == c) ? scale : 0.0f;
 }
 
+static void zeroN(float *m, int n)
+{
+	for (int i = 0; i < n; i++) m[i] = 0.0f;
+}
+
 static void identity(float *m)
 {
-	memset(m, 0, sizeof(float) * N * N);
+	zeroN(m, N * N);
 	for (int i = 0; i < N; i++) m[i * N + i] = 1.0f;
 }
 
 /* out = a (N x N) * b (N x N), skipping zero entries of a. out must not alias. */
 static void matMul(const float *a, const float *b, float *out)
 {
-	memset(out, 0, sizeof(float) * N * N);
 	for (int i = 0; i < N; i++)
 	{
+		float row[N];
+		for (int j = 0; j < N; j++) row[j] = 0.0f;
 		for (int k = 0; k < N; k++)
 		{
 			const float aik = a[i * N + k];
 			if (aik == 0.0f) continue;
-			for (int j = 0; j < N; j++) out[i * N + j] += aik * b[k * N + j];
+			const float *bk = &b[k * N];
+			for (int j = 0; j < N; j++) row[j] += aik * bk[j];
+		}
+		for (int j = 0; j < N; j++) out[i * N + j] = row[j];
+	}
+}
+
+static void transposeInPlace(float *m)
+{
+	for (int i = 0; i < N; i++)
+	{
+		for (int j = i + 1; j < N; j++)
+		{
+			const float t = m[i * N + j];
+			m[i * N + j] = m[j * N + i];
+			m[j * N + i] = t;
 		}
 	}
 }
 
-/* out = a * b^T. out must not alias. */
-static void matMulT(const float *a, const float *b, float *out)
+/* out = A M A^T for symmetric M, as A (A M)^T so both products skip the
+ * zeros of the (sparse) A. out may alias M but not A; uses s_T. */
+static void sandwich(const float *A, const float *M, float *out)
 {
-	for (int i = 0; i < N; i++)
-	{
-		for (int j = 0; j < N; j++)
-		{
-			float s = 0.0f;
-			for (int k = 0; k < N; k++) s += a[i * N + k] * b[j * N + k];
-			out[i * N + j] = s;
-		}
-	}
+	matMul(A, M, s_T);
+	transposeInPlace(s_T);
+	matMul(A, s_T, out);
 }
 
 static void symmetrize(float *m)
@@ -255,13 +279,21 @@ void FS_ESKF_RotateYaw(FS_ESKF_State_t *s, float yaw)
  * Propagation
  * ------------------------------------------------------------------------ */
 
-bool FS_ESKF_Propagate(FS_ESKF_State_t *s,
+void FS_ESKF_CovWindowReset(const FS_ESKF_State_t *s, FS_ESKF_CovWindow_t *w)
+{
+	memcpy(w->q0, s->q, sizeof(w->q0));
+	w->w[0] = w->w[1] = w->w[2] = 0.0f;
+	w->f[0] = w->f[1] = w->f[2] = 0.0f;
+	w->dt = 0.0f;
+}
+
+bool FS_ESKF_PropagateNominal(FS_ESKF_State_t *s,
 		const float g0[3], const float f0[3],
 		const float g1[3], const float f1[3],
-		float dt, const FS_ESKF_Noise_t *noise)
+		float dt, FS_ESKF_CovWindow_t *w)
 {
-	float gyroAvg[3], fs[3], fe[3], fm[3], half[3], step[3];
-	float qMid[4], q1[4], RMid[9], R0[9], R1[9], Sk[9], RS[9], a0[3], a1[3];
+	float gyroAvg[3], fs[3], fe[3], step[3];
+	float q1[4], R0[9], R1[9], a0[3], a1[3];
 
 	if (!(dt > 0.0f) || !isfinite(dt)) return false;
 
@@ -270,20 +302,60 @@ bool FS_ESKF_Propagate(FS_ESKF_State_t *s,
 		gyroAvg[i] = 0.5f * ((g0[i] - s->bg[i]) + (g1[i] - s->bg[i]));
 		fs[i] = f0[i] - s->ba[i];
 		fe[i] = f1[i] - s->ba[i];
-		fm[i] = 0.5f * (fs[i] + fe[i]);
-		half[i] = gyroAvg[i] * 0.5f * dt;
 		step[i] = gyroAvg[i] * dt;
+		w->w[i] += step[i];
+		w->f[i] += 0.5f * (fs[i] + fe[i]) * dt;
+	}
+	w->dt += dt;
+
+	/* Attitude by mean rate, trapezoidal navigation acceleration */
+	quatRotateByExp(s->q, step, q1);
+	FS_ESKF_QuatToMatrix(s->q, R0);
+	FS_ESKF_QuatToMatrix(q1, R1);
+	mul33v(R0, fs, a0);
+	mul33v(R1, fe, a1);
+	a0[2] -= ESKF_GRAVITY;
+	a1[2] -= ESKF_GRAVITY;
+	for (int i = 0; i < 3; i++)
+	{
+		const float a = 0.5f * (a0[i] + a1[i]);
+		s->p[i] += s->v[i] * dt + 0.5f * a * dt * dt;
+		s->v[i] += a * dt;
+	}
+	memcpy(s->q, q1, sizeof(q1));
+
+	return finiteN(s->p, 3) && finiteN(s->v, 3) && finiteN(s->q, 4);
+}
+
+bool FS_ESKF_PropagateCovariance(FS_ESKF_State_t *s, FS_ESKF_CovWindow_t *w,
+		const FS_ESKF_Noise_t *noise)
+{
+	const float dt = w->dt;
+	float gyroAvg[3], fm[3], half[3];
+	float qMid[4], RMid[9], Sk[9], RS[9];
+
+	if (!(dt > 0.0f))
+	{
+		FS_ESKF_CovWindowReset(s, w);
+		return true;
 	}
 
-	/* Linearize at the interval midpoint */
-	quatRotateByExp(s->q, half, qMid);
+	for (int i = 0; i < 3; i++)
+	{
+		gyroAvg[i] = w->w[i] / dt;
+		fm[i] = w->f[i] / dt;
+		half[i] = 0.5f * w->w[i];
+	}
+
+	/* Linearize at the window midpoint */
+	quatRotateByExp(w->q0, half, qMid);
 	FS_ESKF_QuatToMatrix(qMid, RMid);
 
 	/* F*dt (s_A):
 	 *   dp' = dv
 	 *   dv' = -R [f]x dtheta - R db_a
 	 *   dtheta' = -[w]x dtheta - db_g */
-	memset(s_A, 0, sizeof(s_A));
+	zeroN(s_A, N * N);
 	setIdentityBlock(s_A, N, ESKF_IDX_P, ESKF_IDX_V, dt);
 	skew(fm, Sk);
 	mul33(RMid, Sk, RS);
@@ -302,7 +374,7 @@ bool FS_ESKF_Propagate(FS_ESKF_State_t *s,
 	{
 		const float na2 = noise->accelNoise * noise->accelNoise;
 		float RRt[9];
-		memset(s_C, 0, sizeof(s_C));
+		zeroN(s_C, N * N);
 		for (int i = 0; i < 3; i++)
 			for (int j = 0; j < 3; j++)
 				RRt[i * 3 + j] = RMid[i * 3] * RMid[j * 3] + RMid[i * 3 + 1] * RMid[j * 3 + 1] + RMid[i * 3 + 2] * RMid[j * 3 + 2];
@@ -318,28 +390,24 @@ bool FS_ESKF_Propagate(FS_ESKF_State_t *s,
 	for (int i = 0; i < N * N; i++) s_Q[i] *= dt;
 
 	/* P = sym(Phi P Phi^T + Qd) */
-	matMul(s_B, s->P, s_A);
-	matMulT(s_A, s_B, s_C);
-	for (int i = 0; i < N * N; i++) s->P[i] = s_C[i] + s_Q[i];
+	sandwich(s_B, s->P, s_A);
+	for (int i = 0; i < N * N; i++) s->P[i] = s_A[i] + s_Q[i];
 	symmetrize(s->P);
 
-	/* Nominal state: attitude by mean rate, trapezoidal navigation acceleration */
-	quatRotateByExp(s->q, step, q1);
-	FS_ESKF_QuatToMatrix(s->q, R0);
-	FS_ESKF_QuatToMatrix(q1, R1);
-	mul33v(R0, fs, a0);
-	mul33v(R1, fe, a1);
-	a0[2] -= ESKF_GRAVITY;
-	a1[2] -= ESKF_GRAVITY;
-	for (int i = 0; i < 3; i++)
-	{
-		const float a = 0.5f * (a0[i] + a1[i]);
-		s->p[i] += s->v[i] * dt + 0.5f * a * dt * dt;
-		s->v[i] += a * dt;
-	}
-	memcpy(s->q, q1, sizeof(q1));
+	FS_ESKF_CovWindowReset(s, w);
+	return finiteN(s->P, N * N);
+}
 
-	return finiteN(s->p, 3) && finiteN(s->v, 3) && finiteN(s->q, 4) && finiteN(s->P, N * N);
+bool FS_ESKF_Propagate(FS_ESKF_State_t *s,
+		const float g0[3], const float f0[3],
+		const float g1[3], const float f1[3],
+		float dt, const FS_ESKF_Noise_t *noise)
+{
+	FS_ESKF_CovWindow_t w;
+
+	FS_ESKF_CovWindowReset(s, &w);
+	if (!FS_ESKF_PropagateNominal(s, g0, f0, g1, f1, dt, &w)) return false;
+	return FS_ESKF_PropagateCovariance(s, &w, noise);
 }
 
 /* ------------------------------------------------------------------------
@@ -412,8 +480,7 @@ static bool update3(FS_ESKF_State_t *s, const float H[3 * N], const float r[3],
 	for (int i = 0; i < N; i++)
 		for (int j = 0; j < N; j++)
 			s_A[i * N + j] -= K[i * 3] * H[j] + K[i * 3 + 1] * H[N + j] + K[i * 3 + 2] * H[2 * N + j];
-	matMul(s_A, s->P, s_B);
-	matMulT(s_B, s_A, s_C);
+	sandwich(s_A, s->P, s_C);
 	for (int i = 0; i < N; i++)
 	{
 		float KR[3];
@@ -425,8 +492,7 @@ static bool update3(FS_ESKF_State_t *s, const float H[3 * N], const float r[3],
 
 	/* P = sym(G Joseph G^T) */
 	resetJacobian(&dx[ESKF_IDX_TH], s_A);
-	matMul(s_A, s_C, s_B);
-	matMulT(s_B, s_A, s_C);
+	sandwich(s_A, s_C, s_C);
 	symmetrize(s_C);
 	if (!finiteN(s_C, N * N)) return false;
 
@@ -455,7 +521,7 @@ bool FS_ESKF_UpdateVelocity(FS_ESKF_State_t *s, const float z[3],
 	static float H[3 * N];
 	float r[3];
 
-	memset(H, 0, sizeof(H));
+	zeroN(H, 3 * N);
 	for (int i = 0; i < 3; i++)
 	{
 		H[i * N + ESKF_IDX_V + i] = 1.0f;
@@ -478,7 +544,7 @@ bool FS_ESKF_UpdateGravity(FS_ESKF_State_t *s, const float f[3], float sigma,
 	h0[2] = Rq[8] * ESKF_GRAVITY;
 
 	/* h(q Exp(dtheta)) ~ h0 + [h0]x dtheta; h is also offset by b_a */
-	memset(H, 0, sizeof(H));
+	zeroN(H, 3 * N);
 	skew(h0, Sk);
 	for (int i = 0; i < 3; i++)
 	{
@@ -495,7 +561,7 @@ bool FS_ESKF_UpdateGravity(FS_ESKF_State_t *s, const float f[3], float sigma,
 bool FS_ESKF_CovarianceHealthy(const FS_ESKF_State_t *s)
 {
 	/* Full Cholesky in s_A as scratch */
-	memset(s_A, 0, sizeof(s_A));
+	zeroN(s_A, N * N);
 	for (int i = 0; i < N; i++)
 	{
 		for (int j = 0; j <= i; j++)
