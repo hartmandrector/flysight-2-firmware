@@ -72,10 +72,30 @@
 #define MAX_IMU_GAP_US       250000
 
 #define GRAVITY_INTERVAL_US  100000
-#define GRAVITY_FORCE_GATE   (0.05f * ESKF_GRAVITY)
-#define GRAVITY_RATE_GATE    (30.0f * DEG2RAD)
-#define GRAVITY_SIGMA        0.5f     // m/s^2
-#define GRAVITY_GNSS_ACCEL   0.5f     // m/s^2; GNSS acceleration above this blocks gravity updates
+/* Gravity (tilt) updates trust the accelerometer less the more the device
+ * accelerates or rotates, instead of switching off: per-axis sigma^2 =
+ * SIGMA^2 + (SIGMA_FORCE * ||f| - g|)^2 + (SIGMA_RATE * |w|)^2. Hard limits
+ * only for near free fall / impacts and very fast rotation. */
+#ifndef GRAVITY_SIGMA
+#define GRAVITY_SIGMA        0.5f     // m/s^2, at rest
+#endif
+#ifndef GRAVITY_SIGMA_FORCE
+#define GRAVITY_SIGMA_FORCE  2.0f     // per m/s^2 of ||f| - g|
+#endif
+#ifndef GRAVITY_SIGMA_RATE
+#define GRAVITY_SIGMA_RATE   1.0f     // m/s^2 per rad/s
+#endif
+#ifndef GRAVITY_NIS_GATE
+#define GRAVITY_NIS_GATE     16.0f    // chi-square, 3 dof, ~0.1%
+#endif
+#define GRAVITY_FORCE_MAX    (0.5f * ESKF_GRAVITY)
+#define GRAVITY_RATE_MAX     (500.0f * DEG2RAD)
+#ifndef GRAVITY_GNSS_ACCEL
+#define GRAVITY_GNSS_ACCEL   3.0f     // m/s^2; sustained GNSS acceleration above this blocks gravity updates
+#endif
+#ifndef GRAVITY_SIGMA_GNSS
+#define GRAVITY_SIGMA_GNSS   1.0f     // per m/s^2 of GNSS acceleration
+#endif
 #define GNSS_ACCEL_SPAN_US   250000   // Velocity difference span for GNSS acceleration
 #define GNSS_ACCEL_VALID_US  1000000  // GNSS acceleration older than this is ignored
 
@@ -140,6 +160,7 @@ static uint64_t gnssAccelTime;   // Epoch it refers to
 
 static uint32_t imuOverflow, gnssOverflow, samples, outputs;
 static uint32_t gnssAccepted, gnssRejected, gnssStale, resets, alignments;
+static uint32_t gravityAccepted, gravityRejected;
 static uint32_t maxTaskUs;
 static uint64_t busyUs, firstTime;
 static float nisSum;
@@ -494,15 +515,27 @@ static void handleImu(const ImuSample_t *s)
 	{
 		if (s->time >= nextGravity)
 		{
-			const bool gnssAccelerating = (s->time - gnssAccelTime < GNSS_ACCEL_VALID_US)
-					&& (gnssAccel > GRAVITY_GNSS_ACCEL);
+			const float ga = (s->time - gnssAccelTime < GNSS_ACCEL_VALID_US) ? gnssAccel : 0.0f;
+			const bool gnssAccelerating = ga > GRAVITY_GNSS_ACCEL;
 			nextGravity = s->time + GRAVITY_INTERVAL_US;
-			if (!gnssAccelerating
-					&& (fabsf(norm3(f) - ESKF_GRAVITY) < GRAVITY_FORCE_GATE)
-					&& (norm3(g) < GRAVITY_RATE_GATE))
+			const float df = fabsf(norm3(f) - ESKF_GRAVITY);
+			const float w = norm3(g);
+			if (!gnssAccelerating && (df < GRAVITY_FORCE_MAX) && (w < GRAVITY_RATE_MAX))
 			{
+				const float sf = GRAVITY_SIGMA_FORCE * df;
+				const float sw = GRAVITY_SIGMA_RATE * w;
+				const float sg = GRAVITY_SIGMA_GNSS * ga;
 				if (!flushCovariance()) return;
-				(void) FS_ESKF_UpdateGravity(&st, f, GRAVITY_SIGMA, 1e4f, NULL);
+				if (FS_ESKF_UpdateGravity(&st, f,
+						sqrtf(GRAVITY_SIGMA * GRAVITY_SIGMA + sf * sf + sw * sw + sg * sg),
+						GRAVITY_NIS_GATE, NULL))
+				{
+					++gravityAccepted;
+				}
+				else
+				{
+					++gravityRejected;
+				}
 			}
 		}
 	}
@@ -656,6 +689,7 @@ void FS_Attitude_Start(void)
 	gnssWr = gnssRd = 0;
 	imuOverflow = gnssOverflow = samples = outputs = 0;
 	gnssAccepted = gnssRejected = gnssStale = resets = alignments = 0;
+	gravityAccepted = gravityRejected = 0;
 	maxTaskUs = 0;
 	busyUs = 0;
 	firstTime = FS_SensorTime_GetTicks();
@@ -683,6 +717,7 @@ void FS_Attitude_Stop(void)
 	FS_Log_WriteEvent("ESKF: GNSS %lu accepted, %lu rejected, %lu stale, mean NIS x100 %lu",
 			gnssAccepted, gnssRejected, gnssStale,
 			(uint32_t) (gnssAccepted ? (nisSum / (float) gnssAccepted * 100.0f) : 0.0f));
+	FS_Log_WriteEvent("ESKF: gravity updates %lu accepted, %lu rejected", gravityAccepted, gravityRejected);
 	FS_Log_WriteEvent("ESKF: queue overflows IMU %lu, GNSS %lu", imuOverflow, gnssOverflow);
 	FS_Log_WriteEvent("ESKF: %lu us maximum task time, CPU %lu.%lu%%", maxTaskUs,
 			(uint32_t) (busyUs * 100 / MAX(FS_SensorTime_GetTicks() - firstTime, 1)),

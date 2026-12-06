@@ -351,7 +351,10 @@ Keep: `$MAG` raw logging and `mag_ble`. Raw mag is still useful offline.
     error 1e-7 to 1e-5.
 - **Manager** ([attitude.c](../FlySight/attitude.c)): queue-fed sequencer
   task, modes LEVEL → AHRS → GNSS heading alignment → AIDED (decisions 7–8).
-  - Gravity updates are blocked while GNSS reports acceleration.
+  - Gravity (tilt) updates run at 10 Hz in AHRS mode with a soft gate:
+    per-axis σ² = 0.5² + (2·||f|−g|)² + (1·|ω|)² + (1·a_GNSS)² (m/s², ω in
+    rad/s), and a χ² innovation gate of 16. Hard limits apply only for
+    ||f|−g| > 0.5 g, |ω| > 500°/s, or GNSS acceleration > 3 m/s².
   - GNSS epochs are mapped through the labelled PPS edges
     (`FS_GNSS_GetPvtEpochTicks`) minus `Fusion_GNSS_Lag`.
   - The innovation uses the predicted velocity at the epoch, from a 100 Hz
@@ -389,6 +392,29 @@ Keep: `$MAG` raw logging and `mag_ble`. Raw mag is still useful offline.
     | Velocity update | 55k | 20 Hz |
 
     Estimated ~6–10% CPU. EVENT.CSV now reports the measured ESKF CPU share.
+- **Second bench run (12-06 00:20, `10340c7`, 73 s, waved by hand):**
+  - CPU 8.2%, maximum task time 3.0 ms, 0 IMU overflows; logging is
+    healthy again.
+  - PPS labelling bug before lock: fixed in `36b8363` (see B2).
+  - **Tilt drifted to ~30°** (gravity-direction check over 2 s windows).
+    The hard gates (|ω| < 30°/s, ||f|−g| < 0.05 g, GNSS acceleration
+    < 0.5 m/s²) blocked almost every gravity update. The antenna moves with
+    the hand, so GNSS acceleration was > 0.5 m/s² 97% of the time.
+    Integrating the gyro alone drifts the same way.
+  - This unit's gyro zero-rate bias is x −0.6 to −1.15°/s, y ±0.2, z +0.1
+    (still windows in six recordings). Within the LSM6DSO spec, but only
+    observable through gravity updates.
+  - Fixed with the soft gate above. Replay (`gravity tilt` metric):
+
+    | Recording | Before | After |
+    |---|---|---|
+    | 00-20-44 handheld, max / end | 29° / 29° | 6.9° / 3.7° |
+    | 00-33-09 mostly still, median | 0.65° | 0.45° |
+    | 11-22 wingsuit, median / 90% | 2.0° / 5.2° | 1.5° / 2.8° |
+    | 11-03 wingsuit, median | 1.15° | 1.05° |
+
+    Course consistency and NIS are unchanged. The tunables are `#ifndef`
+    macros, so the replay can sweep them with `-D`.
 - **Still to do on the bench:**
   - CPU (`maximum task time` in EVENT.CSV)
   - IMU queue overflows at the configured ODR

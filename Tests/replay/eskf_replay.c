@@ -208,10 +208,37 @@ static void qmat(const double q[4], double R[9])
 	R[6] = 2 * (x * z - w * y);     R[7] = 2 * (y * z + w * x);     R[8] = 1 - 2 * (x * x + y * y);
 }
 
+/* Firmware-independent tilt check: over each window the mean specific force
+ * rotated to nav should point Up, as long as accelerations average out
+ * (handheld, steady flight; not sustained turns). */
+#define GTILT_WINDOW_S 2.0
+static double g_q[4]; static int g_hasQ;
+static double gtSum[3]; static size_t gtN; static double gtStart;
+static double *gTilt; static size_t nGTilt, capGTilt;
+
+static void gravityTiltAccumulate(const Imu_t *r)
+{
+	if (!g_hasQ) return;
+	if (gtN && r->t - gtStart >= GTILT_WINDOW_S)
+	{
+		const double n = sqrt(gtSum[0] * gtSum[0] + gtSum[1] * gtSum[1] + gtSum[2] * gtSum[2]);
+		const double d = n > 0 ? gtSum[2] / n : 1;
+		PUSH(gTilt, nGTilt, capGTilt, acos(d > 1 ? 1 : d < -1 ? -1 : d) * RAD2DEG);
+		gtSum[0] = gtSum[1] = gtSum[2] = 0; gtN = 0;
+	}
+	if (!gtN) gtStart = r->t;
+	double R[9];
+	qmat(g_q, R);
+	for (int i = 0; i < 3; i++) gtSum[i] += R[3 * i] * r->a[0] + R[3 * i + 1] * r->a[1] + R[3 * i + 2] * r->a[2];
+	gtN++;
+}
+
 void FS_Attitude_DataReady_Callback(const FS_Attitude_Data_t *att)
 {
 	const double t = (double) att->time * 1e-6;
 	const double qe[4] = { att->q[0] * 1e-5, att->q[1] * 1e-5, att->q[2] * 1e-5, att->q[3] * 1e-5 };
+
+	memcpy(g_q, qe, sizeof(g_q)); g_hasQ = 1;
 
 	while (g_imuIdx + 1 < nImu && imu[g_imuIdx + 1].t <= t + 1e-7) g_imuIdx++;
 	const Imu_t *r = &imu[g_imuIdx];
@@ -336,11 +363,22 @@ int main(int argc, char **argv)
 		g_now = s.time;
 		FS_Attitude_PushImu(&s);
 		runTask();
+		gravityTiltAccumulate(&imu[i]);
 	}
 
 	FS_Attitude_Stop();
 	if (g_out) fclose(g_out);
 
+	if (nGTilt)
+	{
+		double mean = 0;
+		for (size_t k = 0; k < nGTilt; k++) mean += gTilt[k];
+		mean /= (double) nGTilt;
+		const double last = gTilt[nGTilt - 1];
+		qsort(gTilt, nGTilt, sizeof(double), cmpd);
+		printf("\ngravity tilt (%.0f s windows, n=%zu): mean %.2f, median %.2f, 90%% %.2f, max %.2f, last %.2f deg\n",
+				GTILT_WINDOW_S, nGTilt, mean, gTilt[nGTilt / 2], gTilt[nGTilt * 9 / 10], gTilt[nGTilt - 1], last);
+	}
 	if (nCmp)
 	{
 		printf("\nvs firmware quaternion: tilt mean %.2f deg, max %.2f deg (%zu outputs)\n",
