@@ -408,7 +408,13 @@ static bool     pvtTimeValid;	// Latest PVT has valid, resolved UTC time
 static int64_t  pvtUtcMs;		// UTC of latest PVT epoch (ms since 1980-01-06)
 static uint64_t pvtTicks;		// Sensor time latest PVT was parsed
 
+static bool     labelValid;		// A PPS edge has been labelled (chain check)
+static int64_t  labelUtcMs;		// UTC of the last labelled edge (ms since 1980-01-06)
+static uint64_t labelTicks;		// Sensor time of the last labelled edge
+
 static bool     tpValid;		// TIM-TP received since last edge (diagnostic only)
+static bool     tpSeen;			// TIM-TP received this session: time pulse locked
+static uint64_t tpTicks;		// Sensor time latest TIM-TP was parsed
 static uint32_t tpTowMS;
 static uint16_t tpWeek;
 
@@ -416,6 +422,8 @@ static uint32_t ppsLabelled;
 static uint32_t ppsNoTime;
 static uint32_t ppsStale;
 static uint32_t ppsOffGrid;
+static uint32_t ppsUnlocked;
+static uint32_t ppsJump;
 static uint32_t ppsOverwritten;
 static uint32_t tpAgree;
 static uint32_t tpDisagree;
@@ -735,6 +743,8 @@ static void FS_GNSS_HandleTp(void)
 	tpTowMS = gnssPayload.timTp.towMS;
 	tpWeek = gnssPayload.timTp.week;
 	tpValid = true;
+	tpSeen = true;
+	tpTicks = FS_SensorTime_GetTicks();
 }
 
 static void FS_GNSS_HandleTm2(void)
@@ -969,11 +979,15 @@ void FS_GNSS_Init(void)
 
 	ppsPending = false;
 	pvtTimeValid = false;
+	labelValid = false;
 	tpValid = false;
+	tpSeen = false;
 	ppsLabelled = 0;
 	ppsNoTime = 0;
 	ppsStale = 0;
 	ppsOffGrid = 0;
+	ppsUnlocked = 0;
+	ppsJump = 0;
 	ppsOverwritten = 0;
 	tpAgree = 0;
 	tpDisagree = 0;
@@ -1069,7 +1083,9 @@ void FS_GNSS_DeInit(void)
 	FS_Log_WriteEvent("%lu PPS edges labelled from PVT", ppsLabelled);
 	FS_Log_WriteEvent("%lu PPS edges skipped: no valid PVT time", ppsNoTime);
 	FS_Log_WriteEvent("%lu PPS edges skipped: PVT too old", ppsStale);
+	FS_Log_WriteEvent("%lu PPS edges skipped: time pulse not locked (no TIM-TP)", ppsUnlocked);
 	FS_Log_WriteEvent("%lu PPS edges skipped: off the UTC second grid", ppsOffGrid);
+	FS_Log_WriteEvent("%lu PPS edges rejected: phase jump from previous label", ppsJump);
 	FS_Log_WriteEvent("%lu PPS edges overwritten before labelling", ppsOverwritten);
 	FS_Log_WriteEvent("%lu/%lu labelled PPS edges agree with TIM-TP", tpAgree, tpAgree + tpDisagree);
 }
@@ -1219,14 +1235,32 @@ static void FS_GNSS_LabelTimepulse(void)
 	{
 		++ppsNoTime;
 	}
+	else if (!FS_PPS_Locked(tpSeen, tpTicks, edgeTicks))
+	{
+		++ppsUnlocked;
+	}
 	else
 	{
 		switch (FS_PPS_Label(pvtUtcMs, pvtTicks, edgeTicks, &gnssTime.towMS, &gnssTime.week))
 		{
 		case PPS_LABEL_OK:
+		{
+			const int64_t utcMs = (int64_t) gnssTime.week * PPS_SECONDS_PER_WEEK * 1000 + gnssTime.towMS;
+
+			if (labelValid && !FS_PPS_Consistent(labelUtcMs, labelTicks, utcMs, edgeTicks))
+			{
+				// Start a new chain from the next edge
+				++ppsJump;
+				labelValid = false;
+				break;
+			}
 			valid = true;
 			++ppsLabelled;
+			labelValid = true;
+			labelTicks = edgeTicks;
+			labelUtcMs = utcMs;
 			break;
+		}
 		case PPS_LABEL_STALE:
 			++ppsStale;
 			break;
