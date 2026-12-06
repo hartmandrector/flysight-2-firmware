@@ -552,6 +552,10 @@ FlySight 2 also implements standard BLE services:
 *   **State Awareness:** Be mindful of the FlySight's operational mode (Idle, Active, USB), which can be obtained via the `DS_Mode` characteristic. File transfer is generally only reliable in Idle mode. Real-time data (`SD_GNSS_Measurement`) is only sent in Active or Start mode.
 *   **MTU Negotiation:** Request a larger MTU (e.g., 247 bytes) after connection for efficient file transfer. Handle potential failures where the MTU remains small (e.g., 23 bytes with BLE 4.0/4.1 devices), potentially by fragmenting File Transfer data packets if necessary (though the current File Transfer implementation seems to assume MTU is large enough for its framing).
 *   **Pairing Flow:** Implement the connect-then-read-secure-characteristic flow to reliably trigger pairing, especially if developing a cross-platform application.
+*   **GATT Cache After Firmware Updates:** Attribute handles are assigned in registration order, so adding a characteristic shifts the handles of everything registered after it. For example, `SD_ATT_Measurement` moved all Starter_Pistol and Device_State handles by +3.
+    *   The firmware does not send a Service Changed indication. Android (including Quest) and iOS reuse the cached handle table for bonded devices, even when the app looks characteristics up by UUID.
+    *   Symptom: some commands silently stop working (for example `DS_Control_Point` mode changes) while earlier characteristics still work, and new characteristics are missing.
+    *   Fix: forget/unpair the FlySight and pair again. On Android, the app can call the hidden `BluetoothGatt.refresh()` (via reflection) before `discoverServices()`.
 *   **Connection Management:** Use the ping command (`0xfe` on `FT_Packet_In`) to keep connections alive during inactivity. Handle disconnects gracefully. Be aware of the Android system pairing behavior possibly leaving connections open.
 *   **Sensor Data Streaming:**
     *   **Separate Characteristics:** Each sensor streams data on its own BLE characteristic, allowing selective subscription. Subscribe only to the sensors you need to conserve bandwidth and power.
