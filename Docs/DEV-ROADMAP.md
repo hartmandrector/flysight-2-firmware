@@ -156,8 +156,22 @@ Implement the plan in that document:
     - Acceptance window: PVT age ≤ 1.5 s, estimate 400 ms early to 50 ms
       late. A late estimate can only mean wrong rounding.
     - TIM-TP is kept as a diagnostic only. EVENT.CSV logs the counts:
-      labelled / skipped (no time, stale, off grid) / overwritten / TIM-TP
-      agreement.
+      labelled / skipped (no time, not locked, stale, off grid, phase jump) /
+      overwritten / TIM-TP agreement.
+    - **Fix (12-06, bench run 00-20-44):** before GNSS lock the receiver
+      still outputs a pulse from its free-running clock, at an arbitrary
+      phase. NAV-PVT already reports valid RTC time then (tAcc 0.66 ms,
+      no fix). 9 edges about 294 ms early fell inside the 400 ms latency
+      window and were labelled; when the pulse locked, second 1253 was
+      labelled twice.
+      - An edge is now labelled only if TIM-TP arrived within 2.5 s of it.
+        The receiver starts TIM-TP exactly at the first locked edge (seen
+        in both 12-06 recordings).
+      - Backstop: each label must agree with the tick spacing to the
+        previous labelled edge (1 ms + 200 ppm). If it doesn't, the edge
+        is rejected and the chain restarts.
+      - `check_time_sync.py` now flags sub-second label errors and phase
+        jumps; the old whole-second rounding missed this case.
 - **Part A** (**done, bench-tested 12-05 22:53, `7f7e530`**): `$TMRK` from
   an MCU-driven `GNSS_EXTINT` edge and `UBX-TIM-TM2`
   ([time_mark.c](../FlySight/time_mark.c)).

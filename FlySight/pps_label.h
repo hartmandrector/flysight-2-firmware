@@ -46,6 +46,7 @@
 #ifndef PPS_LABEL_H_
 #define PPS_LABEL_H_
 
+#include <stdbool.h>
 #include <stdint.h>
 
 #include "time.h"
@@ -60,6 +61,18 @@
  * tolerance means latency exceeded 0.5 s and rounding picked the wrong second. */
 #define PPS_MAX_EARLY_MS           400LL
 #define PPS_MAX_LATE_MS            50LL
+
+/* Before the receiver has GNSS time it still outputs a time pulse, but from
+ * its free-running clock at an arbitrary phase, while NAV-PVT may already
+ * report valid (RTC) time. That offset is indistinguishable from delivery
+ * latency above. The receiver only outputs TIM-TP once the pulse is locked,
+ * so an edge is labelled only if TIM-TP was seen this close to it. */
+#define PPS_TP_MAX_AGE_US          2500000LL
+
+/* Consecutive labelled edges must be as far apart in sensor time as their
+ * labels say: 1 ms plus 200 ppm of the interval covers both clocks. */
+#define PPS_CHAIN_TOL_US           1000LL
+#define PPS_CHAIN_TOL_PPM          200LL
 
 typedef enum
 {
@@ -100,6 +113,25 @@ static inline FS_PPS_LabelResult_t FS_PPS_Label(int64_t pvtUtcMs, uint64_t pvtTi
 	*towMS = (uint32_t) ((sec % PPS_SECONDS_PER_WEEK) * 1000);
 
 	return PPS_LABEL_OK;
+}
+
+/* Time pulse locked: TIM-TP received (tpSeen) near the edge */
+static inline bool FS_PPS_Locked(bool tpSeen, uint64_t tpTicks, uint64_t edgeTicks)
+{
+	int64_t ageUs = (int64_t) (edgeTicks - tpTicks);
+
+	return tpSeen && (ageUs <= PPS_TP_MAX_AGE_US) && (ageUs >= -PPS_TP_MAX_AGE_US);
+}
+
+/* Label consistent with the previous labelled edge (catches phase jumps) */
+static inline bool FS_PPS_Consistent(int64_t prevUtcMs, uint64_t prevTicks,
+		int64_t utcMs, uint64_t edgeTicks)
+{
+	int64_t labelUs = (utcMs - prevUtcMs) * 1000;
+	int64_t errUs = (int64_t) (edgeTicks - prevTicks) - labelUs;
+	int64_t tolUs = PPS_CHAIN_TOL_US + (labelUs > 0 ? labelUs : -labelUs) / 1000000 * PPS_CHAIN_TOL_PPM;
+
+	return (labelUs > 0) && (errUs <= tolUs) && (errUs >= -tolUs);
 }
 
 #endif /* PPS_LABEL_H_ */

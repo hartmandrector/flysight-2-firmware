@@ -71,13 +71,19 @@ def check_time(time):
     g = [week_tow(r[2], r[1]) for r in time]
     off = [gi - ti for ti, gi in zip(t, g)]
     med = st.median(off)
-    err = [round(o - med) for o in off]
-    bad = sum(1 for e in err if e != 0)
+    t_mid = st.median(t)
+    # Off by more than 10 ms plus 100 ppm drift from the median: wrong
+    # second, or an edge from an unlocked (free-running) time pulse
+    err = [o - med for o in off]
+    ok = [abs(e) <= 0.010 + 1e-4 * abs(ti - t_mid) for ti, e in zip(t, err)]
+    bad = [e for e, k in zip(err, ok) if not k]
     missing = sum(max(0, round(b - a) - 1) for a, b in zip(t, t[1:]))
-    print(f"    label errors: {bad}/{len(time)}"
-          + (f"  (offsets {sorted(set(err))} s)" if bad else ""))
-    print(f"    missing seconds: {missing}")
-    good = [(ti, gi) for ti, gi, e in zip(t, g, err) if e == 0]
+    print(f"    label errors: {len(bad)}/{len(time)}"
+          + (f"  (offsets {sorted({round(e, 3) for e in bad})} s)" if bad else ""))
+    jumps = sum(1 for (t0, g0), (t1, g1) in zip(zip(t, g), zip(t[1:], g[1:]))
+                if abs((g1 - g0) - (t1 - t0)) > 0.001 + 2e-4 * abs(t1 - t0))
+    print(f"    missing seconds: {missing}, phase jumps between edges: {jumps}")
+    good = [(ti, gi) for ti, gi, k in zip(t, g, ok) if k]
     a, b, res = fit_line([x for x, _ in good], [y for _, y in good])
     res_us = [r * 1e6 for r in res]
     print(f"    fit: drift {(b - 1) * 1e6:+.2f} ppm, residual sd {st.pstdev(res_us):.2f} us,"
