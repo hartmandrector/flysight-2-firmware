@@ -413,8 +413,8 @@ static int64_t  labelUtcMs;		// UTC of the last labelled edge (ms since 1980-01-
 static uint64_t labelTicks;		// Sensor time of the last labelled edge
 
 static bool     tpValid;		// TIM-TP received since last edge (diagnostic only)
-static bool     tpSeen;			// TIM-TP received this session: time pulse locked
-static uint64_t tpTicks;		// Sensor time latest TIM-TP was parsed
+static uint32_t tpCount;		// TIM-TP messages this session (time pulse locked)
+static uint64_t tpTicks[2];		// Sensor time the last two were parsed, newest first
 static uint32_t tpTowMS;
 static uint16_t tpWeek;
 
@@ -743,8 +743,9 @@ static void FS_GNSS_HandleTp(void)
 	tpTowMS = gnssPayload.timTp.towMS;
 	tpWeek = gnssPayload.timTp.week;
 	tpValid = true;
-	tpSeen = true;
-	tpTicks = FS_SensorTime_GetTicks();
+	tpTicks[1] = tpTicks[0];
+	tpTicks[0] = FS_SensorTime_GetTicks();
+	++tpCount;
 }
 
 static void FS_GNSS_HandleTm2(void)
@@ -981,7 +982,7 @@ void FS_GNSS_Init(void)
 	pvtTimeValid = false;
 	labelValid = false;
 	tpValid = false;
-	tpSeen = false;
+	tpCount = 0;
 	ppsLabelled = 0;
 	ppsNoTime = 0;
 	ppsStale = 0;
@@ -1235,7 +1236,7 @@ static void FS_GNSS_LabelTimepulse(void)
 	{
 		++ppsNoTime;
 	}
-	else if (!FS_PPS_Locked(tpSeen, tpTicks, edgeTicks))
+	else if (!FS_PPS_Locked(tpCount, tpTicks, edgeTicks))
 	{
 		++ppsUnlocked;
 	}

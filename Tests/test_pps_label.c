@@ -122,12 +122,18 @@ static void test_week_rollover(void)
 static void test_locked_requires_recent_tim_tp(void)
 {
     uint64_t edge = 10000000;
+    uint64_t announced[2] = { edge - 900000, edge - 1900000 };
+    uint64_t nextParsed[2] = { edge + 20000, edge - 980000 };
+    uint64_t missed[2] = { edge - 2400000, edge - 3400000 };
+    uint64_t stopped[2] = { edge - 3000000, edge - 4000000 };
+    uint64_t firstAfter[2] = { edge + 20000, 0 };
 
-    ASSERT_EQ(0, FS_PPS_Locked(false, 0, edge));                 // never seen
-    ASSERT_EQ(1, FS_PPS_Locked(true, edge - 900000, edge));      // announced this edge
-    ASSERT_EQ(1, FS_PPS_Locked(true, edge + 50000, edge));       // parsed just after
-    ASSERT_EQ(1, FS_PPS_Locked(true, edge - 2400000, edge));     // one TIM-TP missed
-    ASSERT_EQ(0, FS_PPS_Locked(true, edge - 3000000, edge));     // stopped
+    ASSERT_EQ(0, FS_PPS_Locked(0, announced, edge));      // never seen
+    ASSERT_EQ(1, FS_PPS_Locked(2, announced, edge));      // announced this edge
+    ASSERT_EQ(1, FS_PPS_Locked(2, nextParsed, edge));     // next one already parsed
+    ASSERT_EQ(1, FS_PPS_Locked(2, missed, edge));         // one TIM-TP missed
+    ASSERT_EQ(0, FS_PPS_Locked(2, stopped, edge));        // stopped
+    ASSERT_EQ(0, FS_PPS_Locked(1, firstAfter, edge));     // first TIM-TP follows this edge
 }
 
 static void test_chain_consistency(void)
@@ -157,10 +163,12 @@ static void test_unlocked_pulse_recording(void)
     // gate can reject it
     ASSERT_EQ(PPS_LABEL_OK, FS_PPS_Label(pvtMs(T_SEC - 1, 0), parse, 9698430, &towMS, &week));
     ASSERT_EQ(T_TOW * 1000, towMS);
-    ASSERT_EQ(0, FS_PPS_Locked(false, 0, 9698430));
+    uint64_t none[2] = { 0, 0 };
+    ASSERT_EQ(0, FS_PPS_Locked(0, none, 9698430));
 
     // First TIM-TP announced the 9.992803 edge; the following edge chains
-    ASSERT_EQ(1, FS_PPS_Locked(true, 9992803 - 700000, 9992803));
+    uint64_t first[2] = { 9992803 - 700000, 0 };
+    ASSERT_EQ(1, FS_PPS_Locked(1, first, 9992803));
     ASSERT_EQ(1, FS_PPS_Consistent(pvtMs(T_SEC, 0), 9992803, pvtMs(T_SEC + 1, 0), 10992805));
 
     // Had the early chain been accepted, the locked edge is caught as a jump
