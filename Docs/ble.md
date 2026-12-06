@@ -422,6 +422,7 @@ Timestamp semantics:
             *   If `ATT_BLE_BIT_TIME` set: `time` (uint32_t). Sensor time in ms of the IMU sample the attitude belongs to: the same time base as the `time` field of the accel/gyro packets, so attitude can be matched to IMU samples. (4 bytes)
             *   If `ATT_BLE_BIT_QUATERNION` set: `q_w`, `q_x`, `q_y`, `q_z` (int16_t each). Quaternion component × 10000, rounded (`$ATT` keeps × 100000). Divide by 10000 and renormalize; `q` and `-q` are the same attitude. (8 bytes)
         *   **Frame:** `q` rotates body-frame vectors into the navigation frame: `v_nav = q ⊗ v_body ⊗ q*`. The navigation frame is **North-West-Up (NWU)**. The body frame is the IMU axes of `$IMU` and the accel/gyro packets. Identity (1, 0, 0, 0) means body x points North, y West and z Up.
+            *   Example: lying flat, face up, with the light edge (+y) pointing North. Body x is then East, so q = (√½, 0, 0, −√½), a −90° yaw. In ENU this pose is identity. Identity in NWU is the same flat pose with the light edge pointing West.
         *   **Heading:**
             *   Until the ESKF aligns heading from GNSS, heading is relative: tilt (roll/pitch) is absolute, but yaw starts at an arbitrary value at power-on and drifts slowly with gyro bias. No magnetometer is used.
             *   Alignment needs about 20 s of real GNSS-measured acceleration, which in practice happens during the climb to exit or at exit.
