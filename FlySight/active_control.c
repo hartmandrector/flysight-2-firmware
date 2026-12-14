@@ -48,6 +48,8 @@
 #include "mag_ble.h"
 #include "fusion_integration.h"
 #include "mag_cal.h"
+#include "sensor_time.h"
+#include "stm32_seq.h"
 
 #define LED_BLINK_MSEC      900
 #define LED_BLINK_TICKS     (LED_BLINK_MSEC*1000/CFG_TS_TICK_VAL)
@@ -63,6 +65,21 @@ static volatile enum {
 } state = FS_CONTROL_INACTIVE;
 
 static FS_GNSS_Time_t savedTime;
+
+/* IMU samples handed from the SPI DMA ISR to the processing task, so
+ * MotionFX (up to ~2 ms per update) doesn't run at interrupt priority 1.
+ * Single producer (ISR), single consumer (task). */
+#define IMU_QUEUE_LEN      32
+#define IMU_TASK_BATCH     8
+
+static FS_IMU_Data_t     imuQueue[IMU_QUEUE_LEN];
+static volatile uint32_t imuQueueWr, imuQueueRd;
+static volatile uint32_t imuQueueOverflow;
+static uint32_t          imuQueueMax;
+static uint32_t          imuTaskMaxUs;
+
+static void FS_ActiveControl_ImuTask(void);
+static void FS_ActiveControl_ProcessImu(FS_IMU_Data_t *sample);
 
 void FS_ActiveControl_DataReady_Callback(void);
 void FS_ActiveControl_TimeReady_Callback(bool validTime);
@@ -99,6 +116,13 @@ void FS_ActiveControl_Init(void)
 
 	// Initialize saved GNSS time
 	memset(&savedTime, 0, sizeof(FS_GNSS_Time_t));
+
+	// IMU processing task (registered before samples can arrive)
+	imuQueueWr = imuQueueRd = 0;
+	imuQueueOverflow = 0;
+	imuQueueMax = 0;
+	imuTaskMaxUs = 0;
+	UTIL_SEQ_RegTask(1<<CFG_TASK_FS_IMU_PROCESS_ID, UTIL_SEQ_RFU, FS_ActiveControl_ImuTask);
 	
 	// Initialize BLE sensor modules
 	BARO_BLE_Init();
@@ -130,7 +154,12 @@ void FS_ActiveControl_DeInit(void)
 {
 	// Update state
 	state = FS_CONTROL_INACTIVE;
-	
+
+	FS_Log_WriteEvent("----------");
+	FS_Log_WriteEvent("%lu IMU samples dropped: processing queue full", imuQueueOverflow);
+	FS_Log_WriteEvent("%lu/%u slots used in IMU processing queue", imuQueueMax, IMU_QUEUE_LEN);
+	FS_Log_WriteEvent("%lu us maximum time spent in IMU processing task", imuTaskMaxUs);
+
 	// Stop sensor fusion
 	FS_Fusion_Stop();
 
@@ -282,9 +311,53 @@ void FS_ActiveControl_RawReady_Callback(void)
 
 void FS_IMU_DataReady_Callback(void)
 {
-	FS_IMU_Data_t imu_data = *FS_IMU_GetData();
+	uint32_t used;
 
 	if (state != FS_CONTROL_ACTIVE) return;
+
+	used = imuQueueWr - imuQueueRd;
+	if (used >= IMU_QUEUE_LEN)
+	{
+		++imuQueueOverflow;
+		return;
+	}
+
+	imuQueue[imuQueueWr % IMU_QUEUE_LEN] = *FS_IMU_GetData();
+	++imuQueueWr;
+	if (used + 1 > imuQueueMax) imuQueueMax = used + 1;
+
+	UTIL_SEQ_SetTask(1<<CFG_TASK_FS_IMU_PROCESS_ID, CFG_SCH_PRIO_1);
+}
+
+static void FS_ActiveControl_ImuTask(void)
+{
+	const uint64_t start = FS_SensorTime_GetTicks();
+	uint32_t n;
+
+	for (n = 0; (n < IMU_TASK_BATCH) && (imuQueueRd != imuQueueWr); n++)
+	{
+		FS_IMU_Data_t imu_data = imuQueue[imuQueueRd % IMU_QUEUE_LEN];
+		++imuQueueRd;
+
+		if (state == FS_CONTROL_ACTIVE)
+		{
+			FS_ActiveControl_ProcessImu(&imu_data);
+		}
+	}
+
+	// Yield between batches so other tasks keep running
+	if (imuQueueRd != imuQueueWr)
+	{
+		UTIL_SEQ_SetTask(1<<CFG_TASK_FS_IMU_PROCESS_ID, CFG_SCH_PRIO_1);
+	}
+
+	const uint32_t us = (uint32_t) (FS_SensorTime_GetTicks() - start);
+	if (us > imuTaskMaxUs) imuTaskMaxUs = us;
+}
+
+static void FS_ActiveControl_ProcessImu(FS_IMU_Data_t *sample)
+{
+	FS_IMU_Data_t imu_data = *sample;
 
 	// Update sensor fusion (imu_data.time is in µs; function expects ms)
 	FS_Fusion_UpdateIMU((uint32_t)(imu_data.time / 1000U),

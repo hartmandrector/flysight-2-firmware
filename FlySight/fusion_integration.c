@@ -52,6 +52,7 @@
  *                                               quaternion/euler extracted
  */
 
+#include "main.h"
 #include "fusion_integration.h"
 #include "motion_fx.h"
 #include "config.h"
@@ -322,6 +323,18 @@ void FS_Fusion_UpdateIMU(uint32_t time_ms,
     }
     s_last_imu_time = time_ms;
 
+    /* Runs in task context; the mag ISR may update the vector meanwhile */
+    float mag[3];
+    bool magFresh;
+    uint32_t primask_bit = __get_PRIMASK();
+    __disable_irq();
+    mag[0] = s_mag_ut50[0];
+    mag[1] = s_mag_ut50[1];
+    mag[2] = s_mag_ut50[2];
+    magFresh = s_mag_fresh;
+    s_mag_fresh = false;
+    __set_PRIMASK(primask_bit);
+
     /* Build MotionFX input (body frame, already correct for IMU) */
     MFX_input_t data_in;
     data_in.gyro[0] = (float)wx * GYRO_SCALE;
@@ -330,9 +343,9 @@ void FS_Fusion_UpdateIMU(uint32_t time_ms,
     data_in.acc[0]  = (float)ax * ACCEL_SCALE;
     data_in.acc[1]  = (float)ay * ACCEL_SCALE;
     data_in.acc[2]  = (float)az * ACCEL_SCALE;
-    data_in.mag[0]  = s_mag_ut50[0];
-    data_in.mag[1]  = s_mag_ut50[1];
-    data_in.mag[2]  = s_mag_ut50[2];
+    data_in.mag[0]  = mag[0];
+    data_in.mag[1]  = mag[1];
+    data_in.mag[2]  = mag[2];
 
     /* Predict step: gyro integration */
     MotionFX_propagate((MFXState_t)s_mfxstate, &s_mfx_out, &data_in, &dt);
@@ -341,13 +354,12 @@ void FS_Fusion_UpdateIMU(uint32_t time_ms,
      * - 6-DOF: call every IMU sample so accel tilt correction runs at full rate.
      * - 9-DOF: call only when a fresh mag reading is available. */
 #if MFX_6DOF_ONLY
+    (void) magFresh;
     MotionFX_update((MFXState_t)s_mfxstate, &s_mfx_out, &data_in, &dt, NULL);
-    s_mag_fresh = false;
 #else
-    if (s_mag_fresh)
+    if (magFresh)
     {
         MotionFX_update((MFXState_t)s_mfxstate, &s_mfx_out, &data_in, &dt, NULL);
-        s_mag_fresh = false;
     }
 #endif
 

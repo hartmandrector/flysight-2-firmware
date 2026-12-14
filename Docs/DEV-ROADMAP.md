@@ -256,6 +256,17 @@ Findings and fixes so far (from code review):
   - TIM-TP agreed with the PVT label on 172/185 edges.
   - IMU: dt sd 3.9 µs, no gaps or duplicates; quaternion OK.
   IMU dt is clean: sd 3.5 µs, no duplicates after `4efaf11`.
+- **Fixed on `developfusion` (12-13): MotionFX moved out of the ISR.**
+  The SPI DMA ISR now queues the sample (32 deep) for a sequencer task.
+  That task runs MotionFX, writes `$IMU` (the quaternion stays on its own
+  row and timestamp) and sends the accel/gyro BLE packets. Evidence from
+  every recording on the card: baro timestamp jitter was ~500 µs sd and
+  ~2 ms p99 with fusion on, against ~30–80 µs sd with fusion off or with
+  the ESKF build. Also:
+  - `BLE_TX_Queue_SendTxPacket` is now atomic. Before, a task producer
+    (GNSS, now IMU) could share a slot with an ISR producer (baro, mag).
+  - Fusion copies the mag vector with interrupts off.
+  - EVENT.CSV logs IMU-queue drops, peak depth and maximum task time.
 - **Fork-only problem: MotionFX runs inside that priority-1 ISR**
   (`FS_Fusion_UpdateIMU` in `active_control.c`).
   - While it runs, no EXTI (PPS, INT1, mag, baro) can be serviced, so their
