@@ -72,6 +72,12 @@ Treat the gyro as **fixed** if the version string contains `microfusion`
 `v2026.12.13.microfusion-v1-3-gabc1234` for later commits). Otherwise apply
 the ×1.14688 correction.
 
+ESKF builds are tagged `…microfusion-eskf-v<N>`, starting with
+`v2026.12.14.microfusion-eskf-v1`. They also contain `microfusion`, so the
+same rule covers them. Use `eskf` in the version string to select the ESKF
+layout (separate attitude characteristic, NWU frame, see §4) instead of
+the gyro-packet quaternion.
+
 > Untagged development builds between the fix and the first tag report
 > `v2026.09.09.develop-<N>-g<hash>` with N ≥ 51. Only the bench unit ran
 > these, so clients can ignore them.
