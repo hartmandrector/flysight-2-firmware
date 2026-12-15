@@ -98,13 +98,21 @@ void BLE_TX_Queue_SendTxPacket(Custom_STM_Char_Opcode_t opcode,
 		uint8_t *data, uint8_t length, uint8_t *size_ptr, BLE_TX_Queue_callback_t callback)
 {
 	uint8_t *tx_buffer;
+	uint32_t primask_bit;
+
+	/* Called from tasks and from sensor ISRs at several priorities: reserve,
+	 * fill and commit the slot atomically so producers can't share a slot */
+	primask_bit = __get_PRIMASK();
+	__disable_irq();
 	if ((tx_buffer = BLE_TX_Queue_GetNextTxPacket()))
 	{
 		memcpy(tx_buffer, data, length);
 		BLE_TX_Queue_SendNextTxPacket(opcode, length, size_ptr, callback);
+		__set_PRIMASK(primask_bit);
 	}
 	else
 	{
+		__set_PRIMASK(primask_bit);
 		APP_DBG_MSG("BLE_TX_Queue_SendTxPacket: buffer overflow (dropped)\n");
 	}
 }
