@@ -40,6 +40,14 @@ typedef enum
 static volatile Mode_t mode = MODE_INACTIVE;
 static volatile bool busy = false;
 
+/* A transfer has been handed to the HAL and its completion not yet seen.
+ * The HAL can report one transfer twice (error and completion), and
+ * advancing the queue twice let the read index pass the write index: the
+ * queue then looked permanently full ("Sensor data overrun") while stale
+ * handlers re-ran, until the next MCU reset. */
+static volatile bool inFlight = false;
+static volatile uint32_t spuriousCount = 0;
+
 typedef enum
 {
 	Operation_Read,
@@ -79,6 +87,16 @@ void FS_Sensor_TransferError(void)
 
 void FS_Sensor_Start(void)
 {
+	uint32_t primask_bit = __get_PRIMASK();
+	__disable_irq();
+	if (!busy && ((handlerWrI - handlerRdI) > HANDLER_COUNT))
+	{
+		// Corrupted indices: drop the queue rather than stay stuck
+		handlerRdI = handlerWrI;
+	}
+	spuriousCount = 0;
+	__set_PRIMASK(primask_bit);
+
 	mode = MODE_ACTIVE;
 
 	if (handlerRdI != handlerWrI)
@@ -91,6 +109,8 @@ void FS_Sensor_Stop(void)
 {
 	mode = MODE_INACTIVE;
 	while (busy);
+
+	FS_Log_WriteEvent("%lu spurious I2C completions ignored", spuriousCount);
 }
 
 static void BeginRead(void)
@@ -99,6 +119,7 @@ static void BeginRead(void)
 	HAL_StatusTypeDef result = HAL_ERROR;
 
 	busy = true;
+	inFlight = true;
 
 	if (h->op == Operation_Read)
 	{
@@ -129,8 +150,21 @@ static void BeginRead(void)
 
 static void NextHandler(HAL_StatusTypeDef result)
 {
-	Handler_t *h = &handlerBuf[handlerRdI % HANDLER_COUNT];
+	Handler_t *h;
 	uint32_t primask_bit;
+
+	primask_bit = __get_PRIMASK();
+	__disable_irq();
+	if (!inFlight || (handlerRdI == handlerWrI))
+	{
+		// Second report for a transfer already completed
+		++spuriousCount;
+		__set_PRIMASK(primask_bit);
+		return;
+	}
+	inFlight = false;
+	h = &handlerBuf[handlerRdI % HANDLER_COUNT];
+	__set_PRIMASK(primask_bit);
 
 	if (h->Callback)
 	{
