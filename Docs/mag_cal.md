@@ -167,12 +167,50 @@ Quality below OK is **never** applied to fusion.  This prevents an early bad fit
 ```
 new_quality >= OK  AND  new_quality >= current_quality
     → update s_hi_gauss[], call FS_Fusion_SetMagHardIron()   (applied)
-    → if new_quality > current_quality: set s_save_pending    (saved on next task run)
+    → save (s_save_pending) if any of:
+        - new_quality > current_quality
+        - nothing has been saved/loaded yet this boot
+        - new_quality == GOOD and it is > 20 mG from the hard iron in MAGCAL.BIN
 ```
 
-- **Apply at OK** — keeps the running estimate live in the fusion filter as the fit improves.
-- **Save only on strict improvement** — avoids constant SD card writes once GOOD quality is reached.
-- **Reset via BLE `0x22`** — the only way to force a fresh save after intentional recalibration in a new magnetic environment.
+- **Apply at OK**: keeps the running estimate live in the fusion filter as the fit improves.
+- **Save on improvement or drift**: once at GOOD, a new GOOD solution is saved only if it has moved more than
+  `MAGCAL_SAVE_DELTA_MG` (20 mG) from the stored one, so repeated identical solutions don't rewrite the card.
+  Before this rule, a file loaded as GOOD could never be replaced (a May 2026 file holding [72, +381, 199] mG
+  persisted until it was deleted by hand; the true offset was about [140, −120, 245] mG).
+- **Reset via BLE `0x22`** clears RAM and the file and restarts the fit.
+
+### Consistency check of the calibration in use
+
+With the correct hard iron, `|m − hi|` is the local field strength in every orientation. Each fed sample
+(10 Hz) adds to a window of `MAGCAL_CHECK_SAMPLES` (300, ~30 s):
+
+- Windows where no axis spans at least 300 mG (too little rotation) are skipped; they neither pass nor fail.
+- Otherwise the coefficient of variation of `|m − hi|` is computed. Two consecutive windows above 8% demote
+  the calibration to UNKNOWN: it stays applied, but the next OK/GOOD solution replaces it and is saved.
+  EVENT.CSV: `MagCal: calibration in use inconsistent (|B| spread X%), accepting new solutions`.
+- The window restarts whenever a new solution is applied.
+
+Thresholds come from replaying 13 bench sessions (26-12-22, 30 s windows at 10 Hz):
+
+| Hard iron applied | Windows above 8%, two in a row |
+|---|---|
+| Good, [140, −120, 245] mG | 0 of 13 sessions |
+| Weaker GOOD fit, [80, −120, 208] mG | 3 of 13 |
+| Stale file, [72, 381, 199] mG | 11 of 13, typically within 60 s |
+
+A single window can reach ~16% with a good offset (local magnetic disturbance), hence two in a row.
+
+### Session summary
+
+At the end of active mode EVENT.CSV gets:
+
+```
+MagCal summary: q=GOOD hi=[139,-117,241]e-3g, 1 new solutions, 1 saves, 0 rejected as inconsistent
+MagCal |B| spread over 3 checked 30 s windows: last 1.4%, worst 1.9% (limit 8%)
+```
+
+`hi` is the hard iron in use at the end (mG). A good calibration shows a spread of a few percent.
 
 ---
 

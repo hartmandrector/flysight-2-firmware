@@ -85,6 +85,28 @@ typedef struct
  */
 #define MAGCAL_MAX_HZ   10U   /* sphere-fitter feed rate cap */
 
+/*
+ * Persist a GOOD solution whenever it moves this far (mG, vector distance)
+ * from the one on disk, not only when quality improves. Otherwise a stale
+ * MAGCAL.BIN loaded as GOOD can never be replaced.
+ */
+#define MAGCAL_SAVE_DELTA_MG    20.0f
+
+/*
+ * Consistency check of the calibration in use: with the right hard iron,
+ * |m - hi| is the local field strength in every orientation. Over windows
+ * of MAGCAL_CHECK_SAMPLES fed samples (~30 s) with enough rotation (some
+ * axis spans MAGCAL_CHECK_MIN_SPAN_MG), compute the coefficient of variation
+ * of |m - hi|. MAGCAL_CHECK_FAIL_RUN consecutive windows above
+ * MAGCAL_CHECK_MAX_CV demote the calibration, so the next OK/GOOD solution
+ * replaces it (and is saved). Thresholds from 13 bench sessions (26-12-22):
+ * a good offset never tripped; the stale file's offset tripped within ~60 s.
+ */
+#define MAGCAL_CHECK_SAMPLES      300U
+#define MAGCAL_CHECK_MIN_SPAN_MG  300.0f
+#define MAGCAL_CHECK_MAX_CV       0.08f
+#define MAGCAL_CHECK_FAIL_RUN     2U
+
 /* ---- Module-level persistent state (survives active/sleep transitions) ---- */
 
 /* Best calibration quality seen since boot/hard-reset */
@@ -95,6 +117,24 @@ static float s_hi_gauss[3] = {0.0f, 0.0f, 0.0f};
 
 /* Set when a quality improvement needs to be persisted to disk */
 static volatile bool s_save_pending = false;
+
+/* Hard iron currently in MAGCAL.BIN (gauss), if any */
+static float s_saved_hi_gauss[3] = {0.0f, 0.0f, 0.0f};
+static bool  s_saved_valid = false;
+
+/* Consistency-check window (task context) */
+static uint32_t s_chk_n;
+static float    s_chk_sum, s_chk_sum2;
+static float    s_chk_min[3], s_chk_max[3];
+static uint32_t s_chk_fail_run;
+
+/* Per-session statistics for the summary line */
+static uint32_t s_sess_solutions;   /* distinct solutions applied */
+static uint32_t s_sess_saves;
+static uint32_t s_sess_demotions;
+static uint32_t s_sess_windows;     /* windows with enough rotation */
+static float    s_sess_cv_last;
+static float    s_sess_cv_worst;
 
 /* Counts samples processed by the task */
 static uint32_t s_update_count = 0;
@@ -137,6 +177,87 @@ static MagCal_Quality_t MFXQualityMap(MFX_MagCal_quality_t q);  /* forward decla
 static void ApplyToFusion(void);  /* forward declaration */
 
 static const char * const quality_names[] = { "UNKNOWN", "POOR", "OK", "GOOD" };
+
+static float HiDistanceMg(const float a[3], const float b[3])
+{
+    const float dx = (a[0] - b[0]) * 1000.0f;
+    const float dy = (a[1] - b[1]) * 1000.0f;
+    const float dz = (a[2] - b[2]) * 1000.0f;
+    return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
+static void CheckReset(void)
+{
+    s_chk_n = 0;
+    s_chk_sum = 0.0f;
+    s_chk_sum2 = 0.0f;
+    for (int i = 0; i < 3; i++)
+    {
+        s_chk_min[i] = 1e9f;
+        s_chk_max[i] = -1e9f;
+    }
+}
+
+/* Feed one sample (mG) to the consistency check of the calibration in use */
+static void CheckSample(int16_t x, int16_t y, int16_t z)
+{
+    const float m[3] = { (float)x, (float)y, (float)z };
+    float r2 = 0.0f;
+
+    if (s_quality < MAG_CAL_QUALITY_OK)
+    {
+        return;
+    }
+
+    for (int i = 0; i < 3; i++)
+    {
+        const float d = m[i] - s_hi_gauss[i] * 1000.0f;
+        r2 += d * d;
+        if (m[i] < s_chk_min[i]) s_chk_min[i] = m[i];
+        if (m[i] > s_chk_max[i]) s_chk_max[i] = m[i];
+    }
+    s_chk_sum += sqrtf(r2);
+    s_chk_sum2 += r2;
+
+    if (++s_chk_n < MAGCAL_CHECK_SAMPLES)
+    {
+        return;
+    }
+
+    float span = 0.0f;
+    for (int i = 0; i < 3; i++)
+    {
+        const float sp = s_chk_max[i] - s_chk_min[i];
+        if (sp > span) span = sp;
+    }
+
+    /* Windows without enough rotation neither pass nor fail */
+    if (span >= MAGCAL_CHECK_MIN_SPAN_MG)
+    {
+        const float n = (float)s_chk_n;
+        const float mean = s_chk_sum / n;
+        const float var = s_chk_sum2 / n - mean * mean;
+        const float cv = ((mean > 0.0f) && (var > 0.0f)) ? sqrtf(var) / mean : 0.0f;
+
+        ++s_sess_windows;
+        s_sess_cv_last = cv;
+        if (cv > s_sess_cv_worst) s_sess_cv_worst = cv;
+
+        s_chk_fail_run = (cv > MAGCAL_CHECK_MAX_CV) ? (s_chk_fail_run + 1U) : 0U;
+        if (s_chk_fail_run >= MAGCAL_CHECK_FAIL_RUN)
+        {
+            /* Keep applying it until something better arrives, but let
+             * any OK/GOOD solution replace it and be saved */
+            FS_Log_WriteEvent("MagCal: calibration in use inconsistent (|B| spread %lu.%lu%%), accepting new solutions",
+                (unsigned long)(cv * 100.0f), (unsigned long)(cv * 1000.0f) % 10U);
+            s_quality = MAG_CAL_QUALITY_UNKNOWN;
+            s_chk_fail_run = 0;
+            ++s_sess_demotions;
+        }
+    }
+
+    CheckReset();
+}
 
 static void MagCal_SaveTask(void)
 {
@@ -186,6 +307,9 @@ static void MagCal_SaveTask(void)
         new_quality = MFXQualityMap(data_out.cal_quality);
 
         s_last_quality    = new_quality;
+
+        CheckSample(s_pend_x, s_pend_y, s_pend_z);
+
         s_last_hi_bias[0] = data_out.hi_bias[0];
         s_last_hi_bias[1] = data_out.hi_bias[1];
         s_last_hi_bias[2] = data_out.hi_bias[2];
@@ -205,13 +329,31 @@ static void MagCal_SaveTask(void)
         if (new_quality >= MAG_CAL_QUALITY_OK && new_quality >= s_quality)
         {
             bool quality_improved = (new_quality > s_quality);
-            s_quality = new_quality;
+            float hi[3];
             /* Guard against NaN/Inf — treat as 0 rather than corrupting MAGCAL.BIN */
-            s_hi_gauss[0] = isfinite(data_out.hi_bias[0]) ? data_out.hi_bias[0] * UT50_TO_GAUSS : 0.0f;
-            s_hi_gauss[1] = isfinite(data_out.hi_bias[1]) ? data_out.hi_bias[1] * UT50_TO_GAUSS : 0.0f;
-            s_hi_gauss[2] = isfinite(data_out.hi_bias[2]) ? data_out.hi_bias[2] * UT50_TO_GAUSS : 0.0f;
+            hi[0] = isfinite(data_out.hi_bias[0]) ? data_out.hi_bias[0] * UT50_TO_GAUSS : 0.0f;
+            hi[1] = isfinite(data_out.hi_bias[1]) ? data_out.hi_bias[1] * UT50_TO_GAUSS : 0.0f;
+            hi[2] = isfinite(data_out.hi_bias[2]) ? data_out.hi_bias[2] * UT50_TO_GAUSS : 0.0f;
+
+            if (quality_improved || (HiDistanceMg(hi, s_hi_gauss) > 1.0f))
+            {
+                /* New solution: restart the consistency check on it */
+                ++s_sess_solutions;
+                CheckReset();
+                s_chk_fail_run = 0;
+            }
+
+            s_quality = new_quality;
+            s_hi_gauss[0] = hi[0];
+            s_hi_gauss[1] = hi[1];
+            s_hi_gauss[2] = hi[2];
             ApplyToFusion();
-            if (quality_improved)
+
+            /* Save on improvement, when nothing is on disk yet, or when a
+             * GOOD solution has moved away from the stored one */
+            if (quality_improved || !s_saved_valid ||
+                ((new_quality == MAG_CAL_QUALITY_GOOD) &&
+                 (HiDistanceMg(s_hi_gauss, s_saved_hi_gauss) > MAGCAL_SAVE_DELTA_MG)))
             {
                 s_save_pending = true;
             }
@@ -249,6 +391,7 @@ static void MagCal_SaveTask(void)
             (long)(s_hi_gauss[1] * 1000.0f),
             (long)(s_hi_gauss[2] * 1000.0f));
         MagCal_Save();
+        ++s_sess_saves;
     }
 }
 
@@ -305,6 +448,10 @@ static void MagCal_Load(void)
         s_hi_gauss[0] = data.hi_gauss[0];
         s_hi_gauss[1] = data.hi_gauss[1];
         s_hi_gauss[2] = data.hi_gauss[2];
+        s_saved_hi_gauss[0] = data.hi_gauss[0];
+        s_saved_hi_gauss[1] = data.hi_gauss[1];
+        s_saved_hi_gauss[2] = data.hi_gauss[2];
+        s_saved_valid = true;
         ApplyToFusion();
     }
 
@@ -332,7 +479,13 @@ static void MagCal_Save(void)
         return;
     }
 
-    f_write(&f, &data, sizeof(data), &bw);
+    if ((f_write(&f, &data, sizeof(data), &bw) == FR_OK) && (bw == sizeof(data)))
+    {
+        s_saved_hi_gauss[0] = s_hi_gauss[0];
+        s_saved_hi_gauss[1] = s_hi_gauss[1];
+        s_saved_hi_gauss[2] = s_hi_gauss[2];
+        s_saved_valid = true;
+    }
     f_close(&f);
 }
 
@@ -388,6 +541,16 @@ void MagCal_Init(void)
      * init log message to the first MagCal_SaveTask run). */
     s_first_task_run = false;
 
+    /* Per-session consistency check and statistics */
+    CheckReset();
+    s_chk_fail_run = 0;
+    s_sess_solutions = 0;
+    s_sess_saves = 0;
+    s_sess_demotions = 0;
+    s_sess_windows = 0;
+    s_sess_cv_last = 0.0f;
+    s_sess_cv_worst = 0.0f;
+
     /* Register deferred-save task (safe to call multiple times) */
     UTIL_SEQ_RegTask(1<<CFG_TASK_FS_MAGCAL_SAVE_ID, UTIL_SEQ_RFU, MagCal_SaveTask);
 
@@ -430,6 +593,9 @@ void MagCal_Reset(void)
 
     /* Remove persisted calibration from SD card */
     f_unlink(MAGCAL_BIN_PATH);
+    s_saved_valid = false;
+    CheckReset();
+    s_chk_fail_run = 0;
 
     /* Zero the fusion hard iron immediately (s_hi_gauss is already 0) */
     ApplyToFusion();
@@ -464,6 +630,23 @@ void MagCal_Update(int16_t x, int16_t y, int16_t z)
     s_pend_ts = (int)now;
     s_run_pending = true;
     UTIL_SEQ_SetTask(1<<CFG_TASK_FS_MAGCAL_SAVE_ID, CFG_SCH_PRIO_1);
+}
+
+void MagCal_LogSummary(void)
+{
+    FS_Log_WriteEvent("MagCal summary: q=%s hi=[%ld,%ld,%ld]e-3g, %lu new solutions, %lu saves, %lu rejected as inconsistent",
+        quality_names[s_quality],
+        (long)(s_hi_gauss[0] * 1000.0f),
+        (long)(s_hi_gauss[1] * 1000.0f),
+        (long)(s_hi_gauss[2] * 1000.0f),
+        (unsigned long)s_sess_solutions,
+        (unsigned long)s_sess_saves,
+        (unsigned long)s_sess_demotions);
+    FS_Log_WriteEvent("MagCal |B| spread over %lu checked 30 s windows: last %lu.%lu%%, worst %lu.%lu%% (limit %lu%%)",
+        (unsigned long)s_sess_windows,
+        (unsigned long)(s_sess_cv_last * 100.0f), (unsigned long)(s_sess_cv_last * 1000.0f) % 10U,
+        (unsigned long)(s_sess_cv_worst * 100.0f), (unsigned long)(s_sess_cv_worst * 1000.0f) % 10U,
+        (unsigned long)(MAGCAL_CHECK_MAX_CV * 100.0f + 0.5f));
 }
 
 MagCal_Quality_t MagCal_GetQuality(void)

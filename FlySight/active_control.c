@@ -160,6 +160,9 @@ void FS_ActiveControl_DeInit(void)
 	FS_Log_WriteEvent("%lu/%u slots used in IMU processing queue", imuQueueMax, IMU_QUEUE_LEN);
 	FS_Log_WriteEvent("%lu us maximum time spent in IMU processing task", imuTaskMaxUs);
 
+	FS_Log_WriteEvent("----------");
+	MagCal_LogSummary();
+
 	// Stop sensor fusion
 	FS_Fusion_Stop();
 

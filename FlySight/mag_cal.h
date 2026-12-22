@@ -100,4 +100,10 @@ bool MagCal_GetHardIron(float hi_gauss[3]);
  */
 void MagCal_Reset(void);
 
+/**
+ * @brief  Write the per-session calibration summary to EVENT.CSV.
+ *         Call at the end of active mode, while the log is still open.
+ */
+void MagCal_LogSummary(void);
+
 #endif /* MAG_CAL_H_ */
